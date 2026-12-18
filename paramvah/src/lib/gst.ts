@@ -1,0 +1,39 @@
+/** GST helpers: state codes, GSTIN check digit, CGST/SGST vs IGST. */
+export const GST_STATES: [string, string][] = [
+  ["01", "Jammu and Kashmir"], ["02", "Himachal Pradesh"], ["03", "Punjab"], ["04", "Chandigarh"],
+  ["05", "Uttarakhand"], ["06", "Haryana"], ["07", "Delhi"], ["08", "Rajasthan"], ["09", "Uttar Pradesh"],
+  ["10", "Bihar"], ["11", "Sikkim"], ["12", "Arunachal Pradesh"], ["13", "Nagaland"], ["14", "Manipur"],
+  ["15", "Mizoram"], ["16", "Tripura"], ["17", "Meghalaya"], ["18", "Assam"], ["19", "West Bengal"],
+  ["20", "Jharkhand"], ["21", "Odisha"], ["22", "Chhattisgarh"], ["23", "Madhya Pradesh"], ["24", "Gujarat"],
+  ["26", "Dadra and Nagar Haveli and Daman and Diu"], ["27", "Maharashtra"], ["29", "Karnataka"],
+  ["30", "Goa"], ["31", "Lakshadweep"], ["32", "Kerala"], ["33", "Tamil Nadu"], ["34", "Puducherry"],
+  ["35", "Andaman and Nicobar Islands"], ["36", "Telangana"], ["37", "Andhra Pradesh"], ["38", "Ladakh"],
+  ["97", "Other Territory"], ["96", "Other Country"],
+];
+
+export function stateName(code: string): string {
+  const hit = GST_STATES.find((s) => s[0] === String(code).padStart(2, "0"));
+  return hit ? hit[1] : "";
+}
+
+export function isValidGstin(gstin: string): boolean {
+  const g = String(gstin || "").toUpperCase().trim();
+  if (!/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(g)) return false;
+  if (!stateName(g.slice(0, 2))) return false;
+  const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  let sum = 0;
+  for (let i = 0; i < 14; i++) {
+    const p = chars.indexOf(g[i]) * (i % 2 === 0 ? 1 : 2);
+    sum += Math.floor(p / 36) + (p % 36);
+  }
+  return chars[(36 - (sum % 36)) % 36] === g[14];
+}
+
+export const panFromGstin = (g: string) => String(g || "").toUpperCase().slice(2, 12);
+export const isValidPan = (p: string) => /^[A-Z]{5}\d{4}[A-Z]$/.test(String(p || "").toUpperCase());
+export const isValidIfsc = (i: string) => /^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(i || "").toUpperCase());
+
+export type TaxMode = "CGST_SGST" | "IGST";
+export function taxMode(businessState: string, placeOfSupply: string): TaxMode {
+  return String(businessState) === String(placeOfSupply) ? "CGST_SGST" : "IGST";
+}

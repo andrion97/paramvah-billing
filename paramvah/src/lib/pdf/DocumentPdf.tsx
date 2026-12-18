@@ -1,0 +1,137 @@
+import { Document, Font, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { MM, type Margins, type PageSize, type RenderModel } from "./model";
+
+let fontsReady = false;
+/** Registers Inter (includes the ₹ sign). `base` is the site origin in the browser, or a folder path in Node. */
+export function registerFonts(base: string) {
+  if (fontsReady) return;
+  const f = (n: string) => `${base.replace(/\/$/, "")}/fonts/${n}`;
+  Font.register({
+    family: "Inter",
+    fonts: [
+      { src: f("Inter-400Regular.ttf"), fontWeight: 400 },
+      { src: f("Inter-400Regular_Italic.ttf"), fontWeight: 400, fontStyle: "italic" },
+      { src: f("Inter-600SemiBold.ttf"), fontWeight: 600 },
+      { src: f("Inter-700Bold.ttf"), fontWeight: 700 },
+    ],
+  });
+  Font.registerHyphenationCallback((word) => [word]);
+  fontsReady = true;
+}
+
+const s = StyleSheet.create({
+  page: { fontFamily: "Inter", fontSize: 9, color: "#222222" },
+  body: {},
+  title: { fontSize: 14, fontWeight: 700, textAlign: "center", marginBottom: 10, letterSpacing: 0.6 },
+  metaRow: { flexDirection: "row", marginBottom: 10 },
+  metaLeft: { width: "56%", paddingRight: 8 },
+  metaRight: { width: "44%" },
+  metaHead: { fontSize: 8, fontWeight: 700, letterSpacing: 0.8, marginBottom: 2 },
+  metaKV: { flexDirection: "row", marginBottom: 1.5 },
+  metaK: { width: "42%", fontWeight: 600 },
+  metaV: { width: "58%" },
+  table: { borderWidth: 0.5, borderColor: "#C9C9CF" },
+  tr: { flexDirection: "row", borderBottomWidth: 0.5, borderColor: "#C9C9CF" },
+  th: { paddingVertical: 4, paddingHorizontal: 4, color: "#FFFFFF", fontWeight: 600 },
+  td: { paddingVertical: 3.5, paddingHorizontal: 4 },
+  totals: { marginTop: 6, marginLeft: "48%" },
+  totRow: { flexDirection: "row", paddingVertical: 2.5, paddingHorizontal: 6 },
+  totK: { width: "55%" },
+  totV: { width: "45%", textAlign: "right" },
+  words: { marginTop: 6, fontStyle: "italic" },
+  secTitle: { fontSize: 10, fontWeight: 700, marginTop: 10, marginBottom: 2 },
+  sign: { marginTop: 18, alignItems: "flex-end" },
+});
+
+export function DocumentPdf({ model, page, margins, showPageNumbers = true }: {
+  model: RenderModel; page: PageSize; margins: Margins; showPageNumbers?: boolean;
+}) {
+  const cols = model.table.columns;
+  const totalW = cols.reduce((a, c) => a + (Number(c.width) || 0), 0) || 100;
+  const pct = (w: number) => `${((Number(w) || 0) / totalW) * 100}%`;
+  const fontSize = cols.length > 10 ? 7 : cols.length > 8 ? 7.8 : 8.6;
+  const pad = {
+    paddingTop: margins.top * MM, paddingBottom: margins.bottom * MM,
+    paddingLeft: margins.left * MM, paddingRight: margins.right * MM,
+  };
+  return (
+    <Document title={model.title} creator="Paramvah Billing" producer="Paramvah Billing">
+      <Page size={[page.width, page.height]} style={[s.page, pad]} wrap>
+        {/* Note: lineHeight on <Page> or a wrapper stops fixed page numbers from rendering, so it is not used. */}
+        <View style={s.body}>
+        <Text style={[s.title, { color: model.accent }]}>{model.title}</Text>
+
+        <View style={s.metaRow} wrap={false}>
+          <View style={s.metaLeft}>
+            <Text style={[s.metaHead, { color: model.accent }]}>{model.left.heading.toUpperCase()}</Text>
+            {model.left.lines.map((l, i) => (
+              <Text key={i} style={i === 0 ? { fontWeight: 700 } : undefined}>{l}</Text>
+            ))}
+          </View>
+          <View style={s.metaRight}>
+            {model.right.map(([k, v], i) => (
+              <View key={i} style={s.metaKV}>
+                <Text style={s.metaK}>{k}</Text>
+                <Text style={s.metaV}>{v}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+
+        <View style={[s.table, { fontSize }]}>
+          {/* Repeats at the top of every page the table runs onto */}
+          <View style={[s.tr, { backgroundColor: model.dark }]} fixed>
+            {cols.map((c, i) => (
+              <Text key={i} style={[s.th, { width: pct(c.width), textAlign: "center" }]}>{c.label}</Text>
+            ))}
+          </View>
+          {model.table.rows.map((r, ri) => (
+            <View key={ri} style={[s.tr, ri % 2 ? { backgroundColor: "#F6F6F8" } : {}]} wrap={false}>
+              {cols.map((c, ci) => (
+                <Text key={ci} style={[s.td, { width: pct(c.width), textAlign: c.align }]}>{r[ci] ?? ""}</Text>
+              ))}
+            </View>
+          ))}
+        </View>
+
+        <View wrap={false}>
+          <View style={s.totals}>
+            {model.totals.map(([k, v, strong], i) => (
+              <View key={i} style={[s.totRow, strong ? { backgroundColor: model.accent, color: "#FFFFFF", fontWeight: 700 } : {}]}>
+                <Text style={s.totK}>{k}</Text>
+                <Text style={s.totV}>{v}</Text>
+              </View>
+            ))}
+          </View>
+          {model.amountWords ? (
+            <Text style={s.words}><Text style={{ fontWeight: 700, fontStyle: "normal" }}>Amount in words: </Text>{model.amountWords}</Text>
+          ) : null}
+        </View>
+
+        {model.sections.filter((x) => x.text).map((sec, i) => (
+          <View key={i} wrap={false}>
+            <Text style={[s.secTitle, { color: model.accent }]}>{sec.title}</Text>
+            <Text>{sec.text}</Text>
+          </View>
+        ))}
+
+        {model.signature ? (
+          <View style={s.sign} wrap={false}>
+            <Text style={{ fontWeight: 700 }}>{model.signature.forLine}</Text>
+            <Text style={{ marginTop: 34 }}>{model.signature.name || ""}</Text>
+            <Text style={{ color: "#555555" }}>{model.signature.title || "Authorised Signatory"}</Text>
+          </View>
+        ) : null}
+        </View>
+
+        {showPageNumbers ? (
+          <Text
+            fixed
+            style={{ position: "absolute", bottom: Math.max(6, margins.bottom * MM - 14), right: margins.right * MM, fontSize: 7.5, color: "#777777" }}
+            render={({ pageNumber, totalPages }) => (totalPages > 1 ? `Page ${pageNumber} of ${totalPages}` : "")}
+          />
+        ) : null}
+      </Page>
+    </Document>
+  );
+}
