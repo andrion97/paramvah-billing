@@ -18,7 +18,7 @@ const NAV: ({ section: string } | { href: string; label: string; icon: ReactNode
   { section: "Setup" },
   { href: "/settings", label: "Settings", icon: <Gear /> },
 ];
-export const PHASE_NOW = 2;
+export const PHASE_NOW = 4;
 
 export function Shell({ children }: { children: ReactNode }) {
   const { store, loadError, reloadSettings } = useStore();

@@ -27,7 +27,11 @@ export type DocRecord = {
   id: string; docType: DocType; docNo: string; fy: string; seq: number; date: string;
   customerId: string | null; customerName: string; subtotal: number; taxTotal: number; grandTotal: number; paid: number;
   status: DocStatus; pdfPath: string | null; createdAt: string; snapshot?: DocSnapshot;
+  dueDate: string | null; cancelReason: string | null; sourceDocId: string | null; revisionOf: string | null;
 };
+export type Payment = { id: string; docId: string; date: string; amount: number; mode: string; reference: string; note: string; createdAt: string };
+export type PaymentInput = { date: string; amount: number; mode: string; reference: string; note: string };
+export const PAYMENT_MODES = ["UPI", "Bank transfer", "Cash", "Cheque", "Card", "Other"];
 export type DraftRecord = { id: string; docType: DocType; data: DocDraft; updatedAt: string };
 
 /** Everything the UI needs. Implemented by Supabase (live) and by the browser (demo). */
@@ -68,6 +72,13 @@ export interface Store {
   listDocuments(opts?: { limit?: number; docType?: DocType }): Promise<DocRecord[]>;
   getDocument(id: string): Promise<DocRecord>;
   documentPdf(doc: DocRecord): Promise<Uint8Array>;
+
+  // Phase 4: payments, cancelling, quotation status
+  listPayments(docId?: string): Promise<Payment[]>;
+  recordPayment(docId: string, p: PaymentInput): Promise<DocRecord>;
+  deletePayment(paymentId: string): Promise<DocRecord>;
+  cancelDocument(docId: string, reason: string): Promise<DocRecord>;
+  setQuotationStatus(docId: string, status: "issued" | "sent" | "accepted" | "rejected"): Promise<DocRecord>;
   signOut(): Promise<void>;
   /** Demo only: wipe local data. */
   reset?(): Promise<void>;

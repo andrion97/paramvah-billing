@@ -6,11 +6,12 @@ GST quotations and invoices on your own letterhead. The app is built with **Next
 - **`/demo`** is the full app with a fictional business. Visitors' data stays in their own browser (localStorage and IndexedDB), and nothing is uploaded.
 - **`/app`** is your real app. Only the owner's account can sign in, and Postgres Row Level Security protects every row.
 
-> **Status: Phase 3.**
+> **Status: Phase 4.**
 > - **Phase 1:** setup, sign-in, settings, letterhead and test PDFs.
 > - **Phase 2:** customers, items, new quotations and invoices with a live preview, drafts, issuing with numbers, saved PDFs, and a dashboard with recent documents.
 > - **Phase 3:** quotation and invoice layouts you can customise (columns, header fields, sections, title and labels) with a live preview. Saved as versions.
-> - **Still to come:** history and payments (Phase 4) and email (Phase 5).
+> - **Phase 4:** History (search and filters), convert a quotation to an invoice, revise, cancel, payment tracking, a fuller dashboard, and a **With GST / Without GST** switch on every quotation and invoice.
+> - **Still to come:** email (Phase 5).
 
 ---
 
@@ -32,7 +33,7 @@ You need free accounts on **GitHub**, **Vercel** and **Supabase**. You can sign 
    - creates a private `files` storage bucket.
 
    It's safe to run again.
-4. Run [`supabase/migrations/0002_documents.sql`](supabase/migrations/0002_documents.sql) and then [`0003_layouts.sql`](supabase/migrations/0003_layouts.sql) the same way.
+4. Run [`supabase/migrations/0002_documents.sql`](supabase/migrations/0002_documents.sql) then [`0003_layouts.sql`](supabase/migrations/0003_layouts.sql), then [`0004_history_payments.sql`](supabase/migrations/0004_history_payments.sql), the same way and in that order.
 5. **Stop strangers signing up.** Go to **Authentication → Sign In / Providers**. Keep **Email** on, and turn **Allow new users to sign up** off. Save.
 6. **Create your login.** Go to **Authentication → Users → Add user → Create new user**. Enter your email (for example `Paramvahconstructions24@gmail.com`) and a strong password, tick **Auto Confirm User**, and click Create.
 7. **Copy two values** from **Project Settings → API Keys** (or **Data API**):
@@ -89,6 +90,36 @@ npm test                     # unit tests (GST, numbering, rupees, dates)
 3. Select everything *inside* the folder (Ctrl+A or Cmd+A) and drag it onto the page. Use Chrome or Edge, which can drag folders.
 4. Type a commit message such as `Phase 3`, choose **Commit directly to the main branch**, then click **Commit changes**. Vercel redeploys by itself.
 5. If the phase has a new file in `supabase/migrations/`, open it in Notepad or TextEdit, copy all of it, then paste it into **Supabase → SQL Editor → New query** and click **Run**.
+
+## Phase 4: what to test
+
+Run `supabase/migrations/0004_history_payments.sql` in the Supabase SQL Editor first.
+
+1. **With GST / Without GST.**
+   - New quotations and invoices start on **With GST**. Switch one quotation to **Without GST** and issue it.
+   - Its PDF has no GST column or tax, and it says prices are exclusive of GST. An invoice without GST is titled "Invoice" instead of "Tax Invoice".
+2. **History.**
+   - Search by number, customer or amount.
+   - Filter by type, status (Unpaid, Overdue, Paid, Open quotations, Invoiced, Cancelled, Replaced), financial year and date range. The totals at the top follow the filters.
+   - Click a row for its details. The download icon gets the PDF.
+3. **Quotation status.** Open a quotation and set it to Sent, Accepted or Rejected.
+4. **Convert to invoice.**
+   - Open a quotation and click **Convert to invoice**. You'll get an invoice draft with the same customer, items and GST choice. Change anything you need, then issue it.
+   - The quotation shows **Invoiced**, and the invoice PDF shows the quotation number.
+5. **Payments.**
+   - On an invoice, click **Record payment**. Enter part of the amount with mode and reference, and the invoice shows **Part paid**.
+   - Record the rest and it shows **Paid**.
+   - Paying more than the balance is refused. You can remove a payment you entered by mistake.
+6. **Revise.**
+   - On an unpaid invoice, click **Revise**, change something and issue it.
+   - The new invoice gets the next number and says which one it replaces. The old one shows **Replaced**.
+   - An invoice with payments can't be revised or cancelled until its payments are removed.
+7. **Cancel.** Cancel a document with a reason. It stays in History, crossed out and marked **Cancelled**, and its number isn't reused.
+8. **Duplicate.** Any document can be copied into a new draft with today's date.
+9. **Dashboard.**
+   - Check the tiles: invoiced and received this financial year, outstanding and overdue. Clicking a tile opens History already filtered.
+   - Hover the monthly bars.
+   - Check the unpaid list (by due date) and recent documents, which open their details when clicked.
 
 ## Phase 3: what to test
 
@@ -186,6 +217,8 @@ Go to **Settings → Invoice layout** (and **Quotation layout**). Nothing change
 | Immutability | Trigger blocks deletes and edits to issued documents; storage has no update or delete policy |
 | PDFs | `@react-pdf/renderer` lays out the content inside the margins; `pdf-lib` places your letterhead PDF under every page. Runs in the browser, so the preview and the saved PDF match exactly |
 | Layouts | Columns (8 types, including calculated with a step-by-step formula builder), header fields and sections, stored as JSON and saved as **versions** by `save_layout()`. Every issued document keeps its own copy, so later layout changes never alter it |
+| Payments | Only through `record_payment()` / `delete_payment()`. These lock the invoice, refuse overpayment and update paid and status in the same transaction. Direct writes to the payments table are blocked |
+| Convert / revise / cancel | Done inside `issue_document()`, so the new invoice and the quotation becoming "converted" (or the old invoice becoming "superseded") succeed or fail together. Cancelling needs a reason and no payments |
 | Previews | `pdfjs-dist` draws pages to canvas (works on phones) |
 | Demo | Same UI and logic, with a browser-only store (`src/lib/store/demo.ts`) |
 
@@ -198,5 +231,6 @@ src/
 supabase/migrations/0001_init.sql        database schema & security
 supabase/migrations/0002_documents.sql   issue_document(): numbering + save in one transaction
 supabase/migrations/0003_layouts.sql     save_layout(): saves each layout as a new version
+supabase/migrations/0004_history_payments.sql  payments, cancel, quotation status, convert & revise inside issue_document()
 tests/            unit tests (npm test)
 ```

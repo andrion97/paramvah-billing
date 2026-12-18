@@ -6,7 +6,7 @@ import { defaultLayout, validateLayout, type Layout } from "../layout";
 import { validateCustomer, validateItem, type Customer, type Item } from "../records";
 import { mergeSettings, SECTIONS, validateSection, type SectionKey } from "../settings";
 import { getSupabase } from "../supabase/client";
-import { validateMargins, type Checklist, type DocRecord, type DraftRecord, type Letterhead, type Store } from "./types";
+import { validateMargins, type Checklist, type DocRecord, type DraftRecord, type Letterhead, type Payment, type Store } from "./types";
 
 /** Live store: your Supabase project. Row Level Security limits every query to your own rows. */
 
@@ -34,13 +34,17 @@ const toItem = (r: ItemRow): Item => ({
   gstRate: r.gst_rate === null ? null : Number(r.gst_rate), archived: r.archived, updatedAt: r.updated_at,
 });
 type DocRow = { id: string; doc_type: DocRecord["docType"]; doc_no: string; fy: string; seq: number; doc_date: string; customer_id: string | null; customer_name: string;
-  subtotal: number | string; tax_total: number | string; grand_total: number | string; paid: number | string; status: DocRecord["status"]; pdf_path: string | null; created_at: string; snapshot?: DocRecord["snapshot"] };
-const DOC_COLS = "id, doc_type, doc_no, fy, seq, doc_date, customer_id, customer_name, subtotal, tax_total, grand_total, paid, status, pdf_path, created_at";
+  subtotal: number | string; tax_total: number | string; grand_total: number | string; paid: number | string; status: DocRecord["status"]; pdf_path: string | null; created_at: string; snapshot?: DocRecord["snapshot"];
+  due_date: string | null; cancel_reason: string | null; source_doc_id: string | null; revision_of: string | null };
+const DOC_COLS = "id, doc_type, doc_no, fy, seq, doc_date, due_date, customer_id, customer_name, subtotal, tax_total, grand_total, paid, status, pdf_path, created_at, cancel_reason, source_doc_id, revision_of";
 const toDoc = (r: DocRow): DocRecord => ({
   id: r.id, docType: r.doc_type, docNo: r.doc_no, fy: r.fy, seq: r.seq, date: r.doc_date, customerId: r.customer_id, customerName: r.customer_name,
   subtotal: Number(r.subtotal), taxTotal: Number(r.tax_total), grandTotal: Number(r.grand_total), paid: Number(r.paid), status: r.status,
   pdfPath: r.pdf_path, createdAt: r.created_at, snapshot: r.snapshot,
+  dueDate: r.due_date ?? null, cancelReason: r.cancel_reason ?? null, sourceDocId: r.source_doc_id ?? null, revisionOf: r.revision_of ?? null,
 });
+type PayRow = { id: string; document_id: string; pay_date: string; amount: number | string; mode: string; reference: string; note: string; created_at: string };
+const toPayment = (r: PayRow): Payment => ({ id: r.id, docId: r.document_id, date: r.pay_date, amount: Number(r.amount), mode: r.mode, reference: r.reference, note: r.note, createdAt: r.created_at });
 
 /** Turns database/network errors into plain messages. */
 function friendly(e: { message?: string; code?: string } | null, fallback: string): Error {
@@ -256,6 +260,7 @@ export function createLiveStore(): Store {
         p_tax_total: snap.computed.taxTotal, p_grand_total: snap.computed.grandTotal,
         p_snapshot: { schema: 1, ...snap, draft: { ...d, draftId: null } },
         p_letterhead_id: snap.letterhead?.id ?? null, p_layout_version: snap.layout.version, p_draft_id: d.draftId ?? null,
+        p_source_doc_id: d.links?.sourceDocId ?? null, p_revision_of: d.links?.revisionOfId ?? null,
       });
       if (error) throw friendly(error, "Could not save the document. Nothing was saved and no number was used.");
       const issued = (data as { id: string }[])[0];
@@ -282,6 +287,34 @@ export function createLiveStore(): Store {
       const { data, error } = await sb().from("documents").select("*").eq("id", did).single();
       if (error || !data) throw friendly(error, "Document not found.");
       return toDoc(data as DocRow);
+    },
+    async listPayments(docId) {
+      let q = sb().from("payments").select("*").order("pay_date", { ascending: false }).order("created_at", { ascending: false });
+      if (docId) q = q.eq("document_id", docId);
+      const { data, error } = await q;
+      if (error) throw friendly(error, "Could not load payments.");
+      return (data as PayRow[]).map(toPayment);
+    },
+    async recordPayment(docId, p) {
+      const { error } = await sb().rpc("record_payment", { p_doc: docId, p_date: p.date, p_amount: p.amount, p_mode: p.mode, p_reference: p.reference, p_note: p.note });
+      if (error) throw friendly(error, "Could not record the payment.");
+      return store.getDocument(docId);
+    },
+    async deletePayment(paymentId) {
+      const { data: pay } = await sb().from("payments").select("document_id").eq("id", paymentId).maybeSingle();
+      const { error } = await sb().rpc("delete_payment", { p_payment: paymentId });
+      if (error) throw friendly(error, "Could not remove the payment.");
+      return store.getDocument(pay?.document_id as string);
+    },
+    async cancelDocument(docId, reason) {
+      const { error } = await sb().rpc("cancel_document", { p_doc: docId, p_reason: reason });
+      if (error) throw friendly(error, "Could not cancel the document.");
+      return store.getDocument(docId);
+    },
+    async setQuotationStatus(docId, status) {
+      const { error } = await sb().rpc("set_quotation_status", { p_doc: docId, p_status: status });
+      if (error) throw friendly(error, "Could not update the quotation.");
+      return store.getDocument(docId);
     },
     async documentPdf(doc) {
       if (!doc.pdfPath) throw new Error("This document has no PDF yet.");

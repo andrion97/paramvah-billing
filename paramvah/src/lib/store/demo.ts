@@ -7,7 +7,8 @@ import { A4 } from "../pdf/model";
 import { validateCustomer, validateItem, type Customer, type Item } from "../records";
 import { demoSettings, SECTIONS, validateSection, type SectionKey, type Settings } from "../settings";
 import { idbClear, idbGet, idbSet } from "./idb";
-import { validateMargins, type Checklist, type DocRecord, type DraftRecord, type Letterhead, type Store } from "./types";
+import { round2 } from "../money";
+import { validateMargins, type Checklist, type DocRecord, type DraftRecord, type Letterhead, type Payment, type Store } from "./types";
 
 /**
  * Demo store: everything lives in this browser (localStorage + IndexedDB).
@@ -24,6 +25,7 @@ type DemoState = {
   drafts: DraftRecord[];
   documents: DocRecord[];
   layouts: Partial<Record<DocType, Layout>>;
+  payments: Payment[];
 };
 
 const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms)); // makes loading states visible, like the real app
@@ -57,6 +59,9 @@ function load(): DemoState {
     settings: s.settings ?? demoSettings(), letterheads: s.letterheads ?? [], counters: s.counters ?? {}, log: s.log ?? [],
     customers: s.customers ?? sampleCustomers(), items: s.items ?? sampleItems(), drafts: s.drafts ?? [], documents: s.documents ?? [],
     layouts: s.layouts ?? {},
+    payments: s.payments ?? [],
+    // documents saved by earlier versions of the demo lack these fields
+    ...(s.documents ? { documents: s.documents.map((d) => Object.assign({ dueDate: d.snapshot?.draft.dueDate || null, cancelReason: null, sourceDocId: null, revisionOf: null }, d) as DocRecord) } : {}),
   };
 }
 function save(s: DemoState) {
@@ -253,6 +258,17 @@ export function createDemoStore(): Store {
       await delay(250);
       const s = load(); // work on a copy; written once at the end, so a failure saves nothing
       const d = snap.draft;
+      const src = d.links?.sourceDocId ? s.documents.find((x) => x.id === d.links!.sourceDocId) : undefined;
+      if (d.links?.sourceDocId) {
+        if (!src || src.docType !== "quotation") throw new Error("The quotation to convert was not found.");
+        if (["converted", "cancelled", "superseded"].includes(src.status)) throw new Error(`Quotation ${src.docNo} is already ${src.status}.`);
+      }
+      const old = d.links?.revisionOfId ? s.documents.find((x) => x.id === d.links!.revisionOfId) : undefined;
+      if (d.links?.revisionOfId) {
+        if (!old || old.docType !== "invoice") throw new Error("The invoice to revise was not found.");
+        if (["cancelled", "superseded"].includes(old.status)) throw new Error(`Invoice ${old.docNo} is already ${old.status}.`);
+        if (old.paid > 0) throw new Error(`Invoice ${old.docNo} has payments recorded. Remove them first, then record them on the revised invoice.`);
+      }
       const fy = fyOf(d.date);
       const key = `${d.docType}|${fy.short}`;
       const used = Math.max(s.counters[key] ?? 0, ...s.documents.filter((x) => x.docType === d.docType && x.fy === fy.short).map((x) => x.seq));
@@ -263,8 +279,11 @@ export function createDemoStore(): Store {
         id: id(), docType: d.docType, docNo, fy: fy.short, seq, date: d.date, customerId: d.customerId, customerName: d.billTo.name.trim(),
         subtotal: snap.computed.subtotal, taxTotal: snap.computed.taxTotal, grandTotal: snap.computed.grandTotal, paid: 0,
         status: "issued", pdfPath: null, createdAt: now(), snapshot: { schema: 1, ...snap, draft: { ...d, draftId: null } },
+        dueDate: d.dueDate || null, cancelReason: null, sourceDocId: src?.id ?? null, revisionOf: old?.id ?? null,
       };
       s.documents.push(rec);
+      if (src) src.status = "converted";
+      if (old) old.status = "superseded";
       s.counters[key] = seq;
       if (d.draftId) s.drafts = s.drafts.filter((x) => x.id !== d.draftId);
       s.log.push({ at: now(), action: "document.issue", details: { docNo } });
@@ -290,6 +309,56 @@ export function createDemoStore(): Store {
       const d = load().documents.find((x) => x.id === did);
       if (!d) throw new Error("Document not found.");
       return d;
+    },
+    async listPayments(docId) {
+      await delay(60);
+      return load().payments.filter((p) => !docId || p.docId === docId).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+    },
+    async recordPayment(docId, p) {
+      await delay();
+      const s = load();
+      const d = s.documents.find((x) => x.id === docId);
+      if (!d || d.docType !== "invoice") throw new Error("Invoice not found.");
+      if (["cancelled", "superseded"].includes(d.status)) throw new Error(`Invoice ${d.docNo} is ${d.status}; payments can't be added.`);
+      const amount = round2(Number(p.amount));
+      if (!p.date) throw new Error("Enter the payment date.");
+      if (!(amount > 0)) throw new Error("Enter an amount greater than zero.");
+      if (d.paid + amount > d.grandTotal + 0.005) throw new Error(`That is more than the balance of ₹${(d.grandTotal - d.paid).toFixed(2)}.`);
+      s.payments.push({ id: id(), docId, date: p.date, amount, mode: p.mode, reference: p.reference, note: p.note, createdAt: now() });
+      d.paid = round2(d.paid + amount);
+      d.status = d.paid + 0.005 >= d.grandTotal ? "paid" : "partially_paid";
+      save(s); return d;
+    },
+    async deletePayment(pid) {
+      await delay();
+      const s = load();
+      const pay = s.payments.find((x) => x.id === pid);
+      if (!pay) throw new Error("Payment not found.");
+      const d = s.documents.find((x) => x.id === pay.docId)!;
+      if (["cancelled", "superseded"].includes(d.status)) throw new Error(`Invoice ${d.docNo} is ${d.status}.`);
+      s.payments = s.payments.filter((x) => x.id !== pid);
+      d.paid = round2(s.payments.filter((x) => x.docId === d.id).reduce((a, x) => a + x.amount, 0));
+      d.status = d.paid <= 0 ? "issued" : d.paid + 0.005 >= d.grandTotal ? "paid" : "partially_paid";
+      save(s); return d;
+    },
+    async cancelDocument(docId, reason) {
+      await delay();
+      const s = load();
+      const d = s.documents.find((x) => x.id === docId);
+      if (!d) throw new Error("Document not found.");
+      if (!reason.trim()) throw new Error("Please give a reason for cancelling.");
+      if (["cancelled", "superseded"].includes(d.status)) throw new Error(`${d.docNo} is already ${d.status}.`);
+      if (d.paid > 0) throw new Error(`${d.docNo} has payments recorded. Remove them before cancelling.`);
+      d.status = "cancelled"; d.cancelReason = reason.trim();
+      save(s); return d;
+    },
+    async setQuotationStatus(docId, status) {
+      await delay();
+      const s = load();
+      const d = s.documents.find((x) => x.id === docId);
+      if (!d || d.docType !== "quotation") throw new Error("Quotation not found.");
+      if (["converted", "cancelled", "superseded"].includes(d.status)) throw new Error(`${d.docNo} is ${d.status} and can't be changed.`);
+      d.status = status; save(s); return d;
     },
     async documentPdf(doc) {
       if (!doc.pdfPath) throw new Error("This document has no PDF yet.");

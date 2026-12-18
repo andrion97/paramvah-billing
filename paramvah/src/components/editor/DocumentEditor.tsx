@@ -202,7 +202,7 @@ export function DocumentEditor({ docType }: { docType: DocType }) {
 
   // ---- render ----
   const base = store.basePath;
-  const title = `New ${LABEL[docType].toLowerCase()}`;
+  const title = draft?.links?.revisionOfNo ? `Revise ${draft.links.revisionOfNo}` : draft?.links?.sourceDocNo ? `Invoice from ${draft.links.sourceDocNo}` : `New ${LABEL[docType].toLowerCase()}`;
   if (loadErr) return <><PageHeader title={title} /><PageBody><div className="card"><EmptyState icon={<AlertTriangle />} title="Couldn't open the editor">{loadErr}</EmptyState></div></PageBody></>;
   if (!draft || !ctx || !settings) {
     return <><PageHeader title={title} /><PageBody><div className="grid gap-4 lg:grid-cols-[1fr_420px]"><div className="card space-y-3"><Skeleton className="w-40" /><Skeleton /><Skeleton /><Skeleton className="h-40!" /></div><div className="card"><Skeleton className="aspect-[1/1.414] h-auto!" /></div></div></PageBody></>;
@@ -222,6 +222,16 @@ export function DocumentEditor({ docType }: { docType: DocType }) {
         {!ctx.letterhead ? (
           <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-[#f0d9a8] bg-[#fff8e8] px-4 py-3 text-[13px] text-[#6b4500]">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" /><span>No letterhead is set, so the PDF will be plain. <Link className="font-semibold underline" href={`${base}/settings#letterhead`}>Add your letterhead</Link></span>
+          </div>
+        ) : null}
+        {draft.links?.sourceDocNo ? (
+          <div className="mb-4 rounded-xl border border-[#c9d8f0] bg-[#eef3fb] px-4 py-3 text-[13px] text-[#24406b]">
+            <b>Converting quotation {draft.links.sourceDocNo} into an invoice.</b> When you issue this invoice, the quotation is marked as invoiced. Check quantities and rates before issuing.
+          </div>
+        ) : null}
+        {draft.links?.revisionOfNo ? (
+          <div className="mb-4 rounded-xl border border-[#f0d9a8] bg-[#fff8e8] px-4 py-3 text-[13px] text-[#6b4500]">
+            <b>Revising invoice {draft.links.revisionOfNo}.</b> The revised invoice gets the next number and says which invoice it replaces. The original stays on record, marked “Replaced”.
           </div>
         ) : null}
         {errors.length ? (
@@ -247,6 +257,19 @@ export function DocumentEditor({ docType }: { docType: DocType }) {
                 <span className="text-[13px] text-muted">Number when saved:</span>
                 {next ? <Pill tone="accent">{next.docNo}</Pill> : <Skeleton className="w-28" />}
               </div>
+              {settings.gst.enabled && settings.gst.registrationType === "regular" ? (
+                <div className="mb-4 flex flex-wrap items-center gap-3">
+                  <div className="inline-flex rounded-[10px] bg-[#ececf0] p-[3px]" role="radiogroup" aria-label="GST on this document">
+                    {([[true, "With GST"], [false, "Without GST"]] as const).map(([v, l]) => (
+                      <button key={l} type="button" role="radio" aria-checked={(draft.withGst !== false) === v} onClick={() => setDraft((d) => ({ ...d, withGst: v }))}
+                        className={`rounded-lg px-3.5 py-1.5 font-semibold ${(draft.withGst !== false) === v ? "bg-white text-ink shadow-sm" : "text-muted"}`}>{l}</button>
+                    ))}
+                  </div>
+                  <span className="text-[12.5px] text-muted">{draft.withGst !== false
+                    ? `GST is added to each row (${docType === "invoice" ? "Tax Invoice" : "quotation"}).`
+                    : docType === "invoice" ? "No GST column or tax; titled “Invoice”." : "No GST; the PDF says prices exclude GST."}</span>
+                </div>
+              ) : null}
               <div className="grid gap-x-4 gap-y-3.5 sm:grid-cols-2">
                 <Field label="Date">{(id) => <DateInput id={id} value={draft.date} onChange={(v) => setDraft((d) => ({ ...d, date: v }))} />}</Field>
                 <Field label={dueLabel} help="Leave empty to leave it off the document.">{(id) => <DateInput id={id} allowEmpty value={draft.dueDate} onChange={(v) => setDraft((d) => ({ ...d, dueDate: v }))} />}</Field>
@@ -380,7 +403,10 @@ export function DocumentEditor({ docType }: { docType: DocType }) {
             <div className="flex justify-between gap-3"><span className="text-muted">Customer</span><b className="text-right">{draft.billTo.name}</b></div>
             <div className="flex justify-between gap-3"><span className="text-muted">Date</span><b>{dmy(draft.date)}</b></div>
             <div className="flex justify-between gap-3"><span className="text-muted">Total</span><b>{formatINR(computed?.grandTotal ?? 0)}</b></div>
+            <div className="flex justify-between gap-3"><span className="text-muted">GST</span><b>{computed?.taxEnabled ? `Included (${formatINR(computed.taxTotal)})` : "Without GST"}</b></div>
           </div>
+          {draft.links?.sourceDocNo ? <p>Quotation <b>{draft.links.sourceDocNo}</b> will be marked as invoiced.</p> : null}
+          {draft.links?.revisionOfNo ? <p>Invoice <b>{draft.links.revisionOfNo}</b> will be marked as replaced by this one.</p> : null}
           <p className="text-muted">Once issued, the {LABEL[docType].toLowerCase()} keeps its own copy of these details and can&apos;t be edited or deleted{docType === "invoice" ? " — only cancelled or revised" : ""}. The number is confirmed when you click Issue.</p>
         </div>
       </Confirm>

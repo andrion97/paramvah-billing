@@ -24,7 +24,15 @@ export type DocDraft = {
   header: Record<string, string>;
   rows: DraftRow[];
   sectionText: Record<string, string>; // terms, notes, custom sections
+  /** Charge GST on this document. Missing (older drafts) = yes. Only applies when you're GST-registered. */
+  withGst?: boolean;
+  /** Set when this draft converts a quotation or revises an invoice. */
+  links?: { sourceDocId?: string; sourceDocNo?: string; revisionOfId?: string; revisionOfNo?: string; revisionOfDate?: string };
 };
+
+/** Whether GST is charged on this document: registered (regular) AND GST on in Settings AND switched on for this document. */
+export const gstApplies = (d: Pick<DocDraft, "withGst">, s: SettingsForDoc) =>
+  s.gst.enabled && s.gst.registrationType === "regular" && d.withGst !== false;
 
 export type SettingsForDoc = Pick<Settings, "business" | "bank" | "gst" | "appearance">;
 
@@ -57,6 +65,7 @@ export function newDraft(docType: DocType, settings: Settings, layout: Layout): 
     header: Object.fromEntries(layout.headerFields.map((f) => [f.id, ""])),
     rows: [blankRow(layout, settings)],
     sectionText: { terms: docType === "quotation" ? settings.terms.quotation : settings.terms.invoice, notes: "" },
+    withGst: true,
   };
 }
 
@@ -83,7 +92,7 @@ export type Computed = {
 };
 
 export function computeDocument(draft: DocDraft, layout: Layout, s: SettingsForDoc): Computed {
-  const taxEnabled = s.gst.enabled && s.gst.registrationType === "regular";
+  const taxEnabled = gstApplies(draft, s);
   const mode = taxMode(s.business.stateCode, draft.placeOfSupply || s.business.stateCode);
   const order = calcOrder(layout);
   const rows: Computed["rows"] = [];
@@ -139,10 +148,10 @@ export function validateForIssue(d: DocDraft, layout: Layout, s: SettingsForDoc,
 
 const fmtNumber = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 3 }).format(n);
 
-export function docTitle(docType: DocType, s: SettingsForDoc, layout?: Layout): string {
+export function docTitle(docType: DocType, s: SettingsForDoc, layout?: Layout, withGst = true): string {
   if (layout?.title?.trim()) return layout.title.trim().toUpperCase();
   if (docType === "quotation") return "QUOTATION";
-  if (s.gst.enabled && s.gst.registrationType === "regular") return "TAX INVOICE";
+  if (s.gst.enabled && s.gst.registrationType === "regular") return withGst ? "TAX INVOICE" : "INVOICE";
   return s.gst.registrationType === "composition" ? "BILL OF SUPPLY" : "INVOICE";
 }
 
@@ -176,6 +185,8 @@ export function buildRenderModel(opts: {
     const v = (d.header[f.id] ?? "").trim();
     if (v) meta.push([f.label, f.type === "date" ? dmy(v) : v]);
   }
+  if (d.links?.sourceDocNo) meta.push(["Quotation ref.", d.links.sourceDocNo]);
+  if (d.links?.revisionOfNo) meta.push(["Replaces", `${d.links.revisionOfNo}${d.links.revisionOfDate ? ` (${dmy(d.links.revisionOfDate)})` : ""}`]);
 
   const rows = c.rows.map((r, i) => {
     const raw = d.rows[r.index].cells;
@@ -204,6 +215,7 @@ export function buildRenderModel(opts: {
     }
   }
   if (c.roundOff !== 0) totals.push(["Round off", formatINR(c.roundOff)]);
+  if (totals.length === 1) totals.length = 0; // no tax and no round-off: just the one total line below
   totals.push([d.docType === "quotation" ? "Total amount" : "Grand total", formatINR(c.grandTotal), true]);
 
   const sections: RenderModel["sections"] = [];
@@ -229,8 +241,13 @@ export function buildRenderModel(opts: {
     }
   }
 
+  // Registered but this document is without GST: say so clearly on paper.
+  if (!c.taxEnabled && s.gst.enabled && s.gst.registrationType === "regular") {
+    sections.unshift({ title: "GST", text: d.docType === "quotation" ? "Prices are exclusive of GST. GST will be charged extra as applicable." : "GST not charged on this invoice." });
+  }
+
   return {
-    title: docTitle(d.docType, s, layout),
+    title: docTitle(d.docType, s, layout, d.withGst !== false),
     accent: s.appearance.accentColor,
     dark: s.appearance.darkColor,
     parties,
@@ -282,4 +299,51 @@ export function sampleDraftForLayout(docType: DocType, layout: Layout, settings:
   for (const f of layout.headerFields) d.header[f.id] = f.type === "date" ? d.date : f.type === "number" ? "1" : `Sample ${f.label.toLowerCase()}`;
   d.sectionText.notes = "Work will start within 7 days of the advance payment.";
   return d;
+}
+
+// ---------------------------------------------------------------------------
+// New drafts from an existing document (Phase 4)
+// ---------------------------------------------------------------------------
+
+/** Copies rows into another layout: same column id first, then same built-in role. */
+function mapRows(rows: DraftRow[], from: Layout, to: Layout): DraftRow[] {
+  return rows.map((r) => {
+    const byRole: Record<string, string> = {};
+    for (const c of from.columns) if (c.role) byRole[c.role] = r.cells[c.id] ?? "";
+    const cells: Record<string, string> = {};
+    for (const c of to.columns) cells[c.id] = r.cells[c.id] ?? (c.role ? byRole[c.role] ?? "" : "");
+    return { id: rowId(), itemId: r.itemId ?? null, cells };
+  });
+}
+
+export type DraftMode = "duplicate" | "convert" | "revise";
+
+/**
+ * duplicate: same type, today's date, no links.
+ * convert:   quotation → invoice, linked to the quotation (it becomes “converted” when the invoice is issued).
+ * revise:    invoice → new invoice that replaces it (the old one becomes “superseded”).
+ */
+export function draftFromDocument(mode: DraftMode, snap: DocSnapshot, docId: string, docNo: string, layout: Layout, settings: Settings): DocDraft {
+  const src = snap.draft;
+  const docType: DocType = mode === "convert" ? "invoice" : src.docType;
+  const fresh = newDraft(docType, settings, layout);
+  const header: Record<string, string> = { ...fresh.header };
+  for (const f of layout.headerFields) if (src.header[f.id] !== undefined) header[f.id] = src.header[f.id];
+  const sectionText = { ...src.sectionText };
+  if (mode === "convert") sectionText.terms = settings.terms.invoice;
+  return {
+    ...fresh,
+    date: mode === "revise" ? src.date : fresh.date,
+    dueDate: mode === "revise" ? src.dueDate : fresh.dueDate,
+    customerId: src.customerId,
+    billTo: { ...src.billTo },
+    shipTo: src.shipTo ? { ...src.shipTo } : null,
+    placeOfSupply: src.placeOfSupply,
+    header,
+    rows: mapRows(src.rows, snap.layout, layout),
+    sectionText,
+    withGst: src.withGst !== false,
+    links: mode === "convert" ? { sourceDocId: docId, sourceDocNo: docNo }
+      : mode === "revise" ? { revisionOfId: docId, revisionOfNo: docNo, revisionOfDate: src.date } : undefined,
+  };
 }
