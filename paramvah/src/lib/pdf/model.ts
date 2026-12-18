@@ -5,7 +5,7 @@ export type RenderModel = {
   title: string;
   accent: string;
   dark: string;
-  left: { heading: string; lines: string[] };
+  parties: { heading: string; lines: string[] }[]; // Bill to, optional Ship to
   right: [string, string][];
   table: { columns: RenderColumn[]; rows: string[][] };
   totals: [string, string, boolean?][];
@@ -13,6 +13,7 @@ export type RenderModel = {
   sections: { title: string; text: string }[];
   signature?: { forLine: string; name?: string; title?: string };
   footerNote?: string;
+  watermark?: string; // e.g. "PREVIEW" on unsaved documents
 };
 export type Margins = { top: number; bottom: number; left: number; right: number }; // millimetres
 export type PageSize = { width: number; height: number }; // points

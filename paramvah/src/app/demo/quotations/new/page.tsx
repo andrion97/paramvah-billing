@@ -1,6 +1,6 @@
-import { Placeholder } from "@/components/pages/Placeholder";
+import { DocumentEditor } from "@/components/editor/DocumentEditor";
 
 export const metadata = { title: "New Quotation" };
 export default function Page() {
-  return <Placeholder title="New Quotation" phase={2} />;
+  return <DocumentEditor docType="quotation" />;
 }

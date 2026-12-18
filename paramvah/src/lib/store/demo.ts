@@ -1,10 +1,13 @@
 "use client";
 import { fyOf, todayIso } from "../dates";
+import type { DocDraft } from "../document";
+import { defaultLayout } from "../layout";
 import { formatDocNo, type DocType } from "../numbering";
 import { A4 } from "../pdf/model";
+import { validateCustomer, validateItem, type Customer, type Item } from "../records";
 import { demoSettings, SECTIONS, validateSection, type SectionKey, type Settings } from "../settings";
 import { idbClear, idbGet, idbSet } from "./idb";
-import { validateMargins, type Checklist, type Letterhead, type Store } from "./types";
+import { validateMargins, type Checklist, type DocRecord, type DraftRecord, type Letterhead, type Store } from "./types";
 
 /**
  * Demo store: everything lives in this browser (localStorage + IndexedDB).
@@ -16,34 +19,66 @@ type DemoState = {
   letterheads: Letterhead[];
   counters: Record<string, number>;
   log: { at: string; action: string; details?: Record<string, unknown> }[];
+  customers: Customer[];
+  items: Item[];
+  drafts: DraftRecord[];
+  documents: DocRecord[];
 };
 
 const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms)); // makes loading states visible, like the real app
+const id = () => crypto.randomUUID();
+const now = () => new Date().toISOString();
+
+function sampleCustomers(): Customer[] {
+  const c = (name: string, gstin: string, stateCode: string, billingAddress: string, contactPerson = "", phone = ""): Customer =>
+    ({ id: id(), name, contactPerson, gstin, stateCode, billingAddress, shippingAddress: "", email: "", phone, notes: "", archived: false, updatedAt: now() });
+  return [
+    c("Coastal Homes Pvt Ltd", "29AAGCC1234K1ZN", "29", "3rd Floor, Bunts Hostel Road\nMangaluru 575003", "Ravi Shetty", "+91 98450 11111"),
+    c("Sunrise Hospital Trust", "", "29", "NH 66, Surathkal\nMangaluru 575014", "Admin Office"),
+    c("Malabar Retail LLP", "32AAQFM4321P1ZY", "32", "MG Road, Kasaragod\nKerala 671121", "Anil K"),
+  ];
+}
+function sampleItems(): Item[] {
+  const i = (name: string, unit: string, rate: number, hsnSac = "9954", gstRate: number | null = 18): Item =>
+    ({ id: id(), name, description: "", hsnSac, unit, rate, gstRate, archived: false, updatedAt: now() });
+  return [
+    i("Earthwork excavation in ordinary soil", "cum", 420), i("PCC 1:4:8 below footings", "cum", 5200),
+    i("RCC M20 incl. shuttering", "cum", 7850), i("Steel reinforcement Fe500D", "kg", 78),
+    i("Solid block masonry 200 mm", "sqm", 980), i("Internal plastering 12 mm", "sqm", 310),
+    i("Vitrified tiles 600 × 600", "sqm", 1150), i("Terrace waterproofing", "sqm", 640), i("Labour – mason", "day", 1100),
+  ];
+}
 
 function load(): DemoState {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw) as DemoState;
-  } catch { /* fall through */ }
-  return { settings: demoSettings(), letterheads: [], counters: {}, log: [] };
+  let s: Partial<DemoState> = {};
+  try { const raw = localStorage.getItem(KEY); if (raw) s = JSON.parse(raw); } catch { /* start fresh */ }
+  return {
+    settings: s.settings ?? demoSettings(), letterheads: s.letterheads ?? [], counters: s.counters ?? {}, log: s.log ?? [],
+    customers: s.customers ?? sampleCustomers(), items: s.items ?? sampleItems(), drafts: s.drafts ?? [], documents: s.documents ?? [],
+  };
 }
-function save(s: DemoState) { localStorage.setItem(KEY, JSON.stringify(s)); }
+function save(s: DemoState) {
+  try { localStorage.setItem(KEY, JSON.stringify(s)); }
+  catch { throw new Error("This browser's storage for the demo is full. Use “Reset demo” on the dashboard."); }
+}
 
 async function ensureSeed(): Promise<DemoState> {
   const s = load();
   if (s.letterheads.length === 0) {
     const res = await fetch("/demo/northwind-letterhead.pdf");
     const bytes = new Uint8Array(await res.arrayBuffer());
-    const id = "demo-lh-1";
-    await idbSet(id, bytes);
+    const lid = "demo-lh-1";
+    await idbSet(lid, bytes);
     s.letterheads.push({
-      id, version: 1, label: "Northwind letterhead (sample)", sourceType: "pdf", filePath: id,
-      page: A4, margins: { top: 50, bottom: 20, left: 16, right: 16 }, isActive: true, createdAt: new Date().toISOString(),
+      id: lid, version: 1, label: "Northwind letterhead (sample)", sourceType: "pdf", filePath: lid,
+      page: A4, margins: { top: 50, bottom: 20, left: 16, right: 16 }, isActive: true, createdAt: now(),
     });
     save(s);
   }
   return s;
 }
+
+const strip = (d: DocRecord): DocRecord => { const { snapshot: _s, ...rest } = d; void _s; return rest; };
 
 export function createDemoStore(): Store {
   const store: Store = {
@@ -56,7 +91,7 @@ export function createDemoStore(): Store {
       if (!SECTIONS.includes(section)) throw new Error("Unknown settings section.");
       const s = await ensureSeed();
       s.settings = { ...s.settings, [section]: validateSection(section, value) };
-      s.log.push({ at: new Date().toISOString(), action: "settings.save", details: { section } });
+      s.log.push({ at: now(), action: "settings.save", details: { section } });
       save(s);
       return s.settings;
     },
@@ -83,32 +118,32 @@ export function createDemoStore(): Store {
       await delay();
       const s = await ensureSeed();
       const version = s.letterheads.reduce((m, l) => Math.max(m, l.version), 0) + 1;
-      const id = `demo-lh-${version}-${Date.now()}`;
+      const lid = `demo-lh-${version}-${Date.now()}`;
       const margins = validateMargins(input.margins, input.page);
-      await idbSet(id, input.pdf); // file first; the record is written only if this succeeds
+      await idbSet(lid, input.pdf); // file first; the record is written only if this succeeds
       const lh: Letterhead = {
-        id, version, label: input.label || `Letterhead v${version}`, sourceType: input.sourceType, filePath: id,
-        page: input.page, margins, isActive: false, createdAt: new Date().toISOString(),
+        id: lid, version, label: input.label || `Letterhead v${version}`, sourceType: input.sourceType, filePath: lid,
+        page: input.page, margins, isActive: false, createdAt: now(),
       };
       s.letterheads.push(lh);
-      if (input.makeActive || !s.letterheads.some((l) => l.isActive)) s.letterheads.forEach((l) => (l.isActive = l.id === id));
+      if (input.makeActive || !s.letterheads.some((l) => l.isActive)) s.letterheads.forEach((l) => (l.isActive = l.id === lid));
       save(s);
-      return { ...lh, isActive: s.letterheads.find((l) => l.id === id)!.isActive };
+      return { ...lh, isActive: s.letterheads.find((l) => l.id === lid)!.isActive };
     },
-    async updateLetterheadMargins(id, margins) {
+    async updateLetterheadMargins(lid, margins) {
       await delay();
       const s = await ensureSeed();
-      const lh = s.letterheads.find((l) => l.id === id);
+      const lh = s.letterheads.find((l) => l.id === lid);
       if (!lh) throw new Error("Letterhead not found.");
       lh.margins = validateMargins(margins, lh.page);
       save(s);
       return lh;
     },
-    async activateLetterhead(id) {
+    async activateLetterhead(lid) {
       await delay();
       const s = await ensureSeed();
-      if (!s.letterheads.some((l) => l.id === id)) throw new Error("Letterhead not found.");
-      s.letterheads.forEach((l) => (l.isActive = l.id === id));
+      if (!s.letterheads.some((l) => l.id === lid)) throw new Error("Letterhead not found.");
+      s.letterheads.forEach((l) => (l.isActive = l.id === lid));
       save(s);
     },
     async letterheadBytes(lh) {
@@ -118,7 +153,7 @@ export function createDemoStore(): Store {
     },
     async logEvent(action, details) {
       const s = load();
-      s.log.push({ at: new Date().toISOString(), action, details });
+      s.log.push({ at: now(), action, details });
       save(s);
     },
     async checklist(): Promise<Checklist> {
@@ -132,6 +167,123 @@ export function createDemoStore(): Store {
     },
     async signOut() { /* nothing to sign out of */ },
     async reset() { localStorage.removeItem(KEY); await idbClear(); },
+
+    // ---- customers & items ----
+    async listCustomers(includeArchived = false) {
+      await delay(60);
+      return load().customers.filter((c) => includeArchived || !c.archived).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    async saveCustomer(c) {
+      await delay();
+      const s = load();
+      const clean = validateCustomer(c);
+      if (c.id) {
+        const i = s.customers.findIndex((x) => x.id === c.id);
+        if (i < 0) throw new Error("Customer not found.");
+        s.customers[i] = { ...s.customers[i], ...clean, archived: s.customers[i].archived, updatedAt: now() };
+        save(s); return s.customers[i];
+      }
+      const rec = { ...clean, id: id(), updatedAt: now() };
+      s.customers.push(rec); save(s); return rec;
+    },
+    async setCustomerArchived(cid, archived) {
+      await delay();
+      const s = load(); const c = s.customers.find((x) => x.id === cid);
+      if (!c) throw new Error("Customer not found.");
+      c.archived = archived; save(s);
+    },
+    async listItems(includeArchived = false) {
+      await delay(60);
+      return load().items.filter((c) => includeArchived || !c.archived).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    async saveItem(it) {
+      await delay();
+      const s = load();
+      const clean = validateItem(it, s.settings.gst.rates);
+      if (it.id) {
+        const i = s.items.findIndex((x) => x.id === it.id);
+        if (i < 0) throw new Error("Item not found.");
+        s.items[i] = { ...s.items[i], ...clean, archived: s.items[i].archived, updatedAt: now() };
+        save(s); return s.items[i];
+      }
+      const rec = { ...clean, id: id(), updatedAt: now() };
+      s.items.push(rec); save(s); return rec;
+    },
+    async setItemArchived(iid, archived) {
+      await delay();
+      const s = load(); const c = s.items.find((x) => x.id === iid);
+      if (!c) throw new Error("Item not found.");
+      c.archived = archived; save(s);
+    },
+
+    // ---- layouts & drafts ----
+    async getLayout(docType) { return defaultLayout(docType); },
+    async listDrafts() { return [...load().drafts].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); },
+    async getDraft(did) {
+      const d = load().drafts.find((x) => x.id === did);
+      if (!d) throw new Error("Draft not found. It may have been issued or deleted.");
+      return d;
+    },
+    async saveDraft(d: DocDraft) {
+      const s = load();
+      const did = d.draftId || id();
+      const rec: DraftRecord = { id: did, docType: d.docType, data: { ...d, draftId: did }, updatedAt: now() };
+      const i = s.drafts.findIndex((x) => x.id === did);
+      if (i >= 0) s.drafts[i] = rec; else s.drafts.push(rec);
+      save(s);
+      return did;
+    },
+    async deleteDraft(did) { const s = load(); s.drafts = s.drafts.filter((x) => x.id !== did); save(s); },
+
+    // ---- documents ----
+    async issueDocument(snap) {
+      await delay(250);
+      const s = load(); // work on a copy; written once at the end, so a failure saves nothing
+      const d = snap.draft;
+      const fy = fyOf(d.date);
+      const key = `${d.docType}|${fy.short}`;
+      const used = Math.max(s.counters[key] ?? 0, ...s.documents.filter((x) => x.docType === d.docType && x.fy === fy.short).map((x) => x.seq));
+      const seq = used + 1;
+      const docNo = formatDocNo(s.settings.numbering[d.docType], fy, seq);
+      if (s.documents.some((x) => x.docNo === docNo)) throw new Error(`Number ${docNo} already exists.`);
+      const rec: DocRecord = {
+        id: id(), docType: d.docType, docNo, fy: fy.short, seq, date: d.date, customerId: d.customerId, customerName: d.billTo.name.trim(),
+        subtotal: snap.computed.subtotal, taxTotal: snap.computed.taxTotal, grandTotal: snap.computed.grandTotal, paid: 0,
+        status: "issued", pdfPath: null, createdAt: now(), snapshot: { schema: 1, ...snap, draft: { ...d, draftId: null } },
+      };
+      s.documents.push(rec);
+      s.counters[key] = seq;
+      if (d.draftId) s.drafts = s.drafts.filter((x) => x.id !== d.draftId);
+      s.log.push({ at: now(), action: "document.issue", details: { docNo } });
+      save(s);
+      return rec;
+    },
+    async attachPdf(doc, pdf) {
+      const s = load();
+      const rec = s.documents.find((x) => x.id === doc.id);
+      if (!rec) throw new Error("Document not found.");
+      if (rec.pdfPath) throw new Error("This document already has a PDF.");
+      const path = `doc-pdf-${doc.id}`;
+      await idbSet(path, pdf);
+      rec.pdfPath = path; save(s);
+      return rec;
+    },
+    async listDocuments(opts = {}) {
+      await delay(60);
+      return load().documents.filter((d) => !opts.docType || d.docType === opts.docType)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, opts.limit ?? 1000).map(strip);
+    },
+    async getDocument(did) {
+      const d = load().documents.find((x) => x.id === did);
+      if (!d) throw new Error("Document not found.");
+      return d;
+    },
+    async documentPdf(doc) {
+      if (!doc.pdfPath) throw new Error("This document has no PDF yet.");
+      const b = await idbGet(doc.pdfPath);
+      if (!b) throw new Error("PDF not found in this browser.");
+      return b;
+    },
   };
   return store;
 }

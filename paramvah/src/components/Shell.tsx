@@ -18,7 +18,7 @@ const NAV: ({ section: string } | { href: string; label: string; icon: ReactNode
   { section: "Setup" },
   { href: "/settings", label: "Settings", icon: <Gear /> },
 ];
-export const PHASE_NOW = 1;
+export const PHASE_NOW = 2;
 
 export function Shell({ children }: { children: ReactNode }) {
   const { store, loadError, reloadSettings } = useStore();
@@ -90,6 +90,6 @@ export function PageHeader({ title, sub, actions }: { title: string; sub?: strin
   );
 }
 
-export function PageBody({ children }: { children: ReactNode }) {
-  return <div className="max-w-[1180px] px-4 pt-2 pb-16 md:px-7">{children}</div>;
+export function PageBody({ children, wide }: { children: ReactNode; wide?: boolean }) {
+  return <div className={`${wide ? "max-w-[1640px]" : "max-w-[1180px]"} px-4 pt-2 pb-16 md:px-7`}>{children}</div>;
 }

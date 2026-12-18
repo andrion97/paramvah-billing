@@ -1,4 +1,7 @@
+import type { DocDraft, DocSnapshot } from "../document";
+import type { Layout } from "../layout";
 import type { DocType } from "../numbering";
+import type { Customer, Item } from "../records";
 import type { Margins, PageSize } from "../pdf/model";
 import type { SectionKey, Settings } from "../settings";
 
@@ -19,6 +22,14 @@ export type Letterhead = {
 export type Checklist = { business: boolean; bank: boolean; letterhead: boolean; tested: boolean };
 export type NextNumber = { docNo: string; seq: number; fy: string };
 
+export type DocStatus = "issued" | "sent" | "accepted" | "rejected" | "converted" | "partially_paid" | "paid" | "cancelled" | "superseded";
+export type DocRecord = {
+  id: string; docType: DocType; docNo: string; fy: string; seq: number; date: string;
+  customerId: string | null; customerName: string; subtotal: number; taxTotal: number; grandTotal: number; paid: number;
+  status: DocStatus; pdfPath: string | null; createdAt: string; snapshot?: DocSnapshot;
+};
+export type DraftRecord = { id: string; docType: DocType; data: DocDraft; updatedAt: string };
+
 /** Everything the UI needs. Implemented by Supabase (live) and by the browser (demo). */
 export interface Store {
   mode: Mode;
@@ -35,6 +46,26 @@ export interface Store {
   letterheadBytes(lh: Letterhead): Promise<Uint8Array>;
   logEvent(action: string, details?: Record<string, unknown>): Promise<void>;
   checklist(): Promise<Checklist>;
+
+  // Phase 2: customers, items, layouts, drafts, documents
+  listCustomers(includeArchived?: boolean): Promise<Customer[]>;
+  saveCustomer(c: Partial<Customer> & { id?: string }): Promise<Customer>;
+  setCustomerArchived(id: string, archived: boolean): Promise<void>;
+  listItems(includeArchived?: boolean): Promise<Item[]>;
+  saveItem(i: Partial<Item> & { id?: string }): Promise<Item>;
+  setItemArchived(id: string, archived: boolean): Promise<void>;
+  getLayout(docType: DocType): Promise<Layout>;
+  listDrafts(): Promise<DraftRecord[]>;
+  getDraft(id: string): Promise<DraftRecord>;
+  saveDraft(d: DocDraft): Promise<string>;
+  deleteDraft(id: string): Promise<void>;
+  /** Assigns the number and saves the document in one step. Nothing is saved if it fails. */
+  issueDocument(snapshot: Omit<DocSnapshot, "schema">): Promise<DocRecord>;
+  /** Stores the PDF of an issued document (once). */
+  attachPdf(doc: DocRecord, pdf: Uint8Array): Promise<DocRecord>;
+  listDocuments(opts?: { limit?: number; docType?: DocType }): Promise<DocRecord[]>;
+  getDocument(id: string): Promise<DocRecord>;
+  documentPdf(doc: DocRecord): Promise<Uint8Array>;
   signOut(): Promise<void>;
   /** Demo only: wipe local data. */
   reset?(): Promise<void>;

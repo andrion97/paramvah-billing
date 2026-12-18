@@ -1,0 +1,253 @@
+/**
+ * Quotation/invoice drafts, calculations (GST, totals, round-off) and conversion to a print model.
+ * Pure functions — shared by the live app, the demo and the tests.
+ */
+import { addDays, dmy, isIsoDate, todayIso } from "./dates";
+import { isValidGstin, stateName, taxMode, type TaxMode } from "./gst";
+import { calcOrder, evalFormula, isNumeric, type Layout } from "./layout";
+import { amountInWords, formatINR, round2 } from "./money";
+import type { DocType } from "./numbering";
+import type { RenderModel } from "./pdf/model";
+import type { Settings } from "./settings";
+
+export type Party = { name: string; address: string; gstin: string; stateCode: string; phone: string; email: string };
+export type DraftRow = { id: string; itemId?: string | null; cells: Record<string, string> };
+export type DocDraft = {
+  draftId?: string | null;
+  docType: DocType;
+  date: string; // YYYY-MM-DD
+  dueDate: string; // valid-until (quotation) or due date (invoice); "" for none
+  customerId: string | null;
+  billTo: Party;
+  shipTo: { name: string; address: string } | null;
+  placeOfSupply: string; // state code
+  header: Record<string, string>;
+  rows: DraftRow[];
+  sectionText: Record<string, string>; // terms, notes, custom sections
+};
+
+export type SettingsForDoc = Pick<Settings, "business" | "bank" | "gst" | "appearance">;
+
+export const emptyParty = (): Party => ({ name: "", address: "", gstin: "", stateCode: "", phone: "", email: "" });
+export const rowId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2));
+
+export function blankRow(layout: Layout, s: SettingsForDoc): DraftRow {
+  const cells: Record<string, string> = {};
+  for (const c of layout.columns) {
+    if (c.role === "hsn") cells[c.id] = s.gst.defaultCode || "";
+    else if (c.role === "gstRate") cells[c.id] = String(s.gst.defaultRate);
+    else if (c.type === "dropdown") cells[c.id] = c.options?.[0] ?? "";
+    else cells[c.id] = "";
+  }
+  return { id: rowId(), itemId: null, cells };
+}
+
+export function newDraft(docType: DocType, settings: Settings, layout: Layout): DocDraft {
+  const date = todayIso();
+  const days = docType === "quotation" ? settings.terms.quotationValidityDays : settings.terms.invoiceDueDays;
+  return {
+    draftId: null,
+    docType,
+    date,
+    dueDate: days > 0 ? addDays(date, days) : "",
+    customerId: null,
+    billTo: emptyParty(),
+    shipTo: null,
+    placeOfSupply: settings.business.stateCode,
+    header: Object.fromEntries(layout.headerFields.map((f) => [f.id, ""])),
+    rows: [blankRow(layout, settings)],
+    sectionText: { terms: docType === "quotation" ? settings.terms.quotation : settings.terms.invoice, notes: "" },
+  };
+}
+
+/** "1,23,456.50", "₹ 500", "18%" -> number. Empty -> 0. Not a number -> NaN. */
+export function parseNum(s: string | undefined | null): number {
+  const t = String(s ?? "").replace(/[₹,%\s]/g, "");
+  if (t === "") return 0;
+  return /^-?\d*\.?\d+$/.test(t) ? Number(t) : NaN;
+}
+
+const isBlankRow = (r: DraftRow, layout: Layout) =>
+  layout.columns.every((c) => c.type === "serial" || c.type === "calculated" || c.role === "hsn" || c.role === "gstRate" || c.type === "dropdown" || !String(r.cells[c.id] ?? "").trim());
+
+export type TaxLine = { rate: number; taxable: number; cgst: number; sgst: number; igst: number };
+export type Computed = {
+  rows: { index: number; values: Record<string, number>; amount: number; gstRate: number }[];
+  subtotal: number;
+  taxLines: TaxLine[];
+  taxTotal: number;
+  roundOff: number;
+  grandTotal: number;
+  mode: TaxMode;
+  taxEnabled: boolean;
+};
+
+export function computeDocument(draft: DocDraft, layout: Layout, s: SettingsForDoc): Computed {
+  const taxEnabled = s.gst.enabled && s.gst.registrationType === "regular";
+  const mode = taxMode(s.business.stateCode, draft.placeOfSupply || s.business.stateCode);
+  const order = calcOrder(layout);
+  const rows: Computed["rows"] = [];
+  draft.rows.forEach((r, index) => {
+    if (isBlankRow(r, layout)) return;
+    const values: Record<string, number> = {};
+    for (const c of layout.columns) if (isNumeric(c) && c.type !== "calculated") values[c.id] = parseNum(r.cells[c.id]) || 0;
+    for (const c of order) values[c.id] = round2(evalFormula(c.formula, values));
+    const amount = round2(values[layout.totalsColumn] ?? 0);
+    const gstRate = !taxEnabled ? 0 : layout.gstColumn ? parseNum(r.cells[layout.gstColumn]) || 0 : s.gst.defaultRate;
+    rows.push({ index, values, amount, gstRate });
+  });
+  const subtotal = round2(rows.reduce((a, r) => a + r.amount, 0));
+  const groups = new Map<number, number>();
+  rows.forEach((r) => groups.set(r.gstRate, round2((groups.get(r.gstRate) ?? 0) + r.amount)));
+  const taxLines: TaxLine[] = taxEnabled
+    ? [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([rate, taxable]) => {
+        if (mode === "IGST") return { rate, taxable, cgst: 0, sgst: 0, igst: round2((taxable * rate) / 100) };
+        const half = round2((taxable * rate) / 200);
+        return { rate, taxable, cgst: half, sgst: half, igst: 0 };
+      })
+    : [];
+  const taxTotal = round2(taxLines.reduce((a, t) => a + t.cgst + t.sgst + t.igst, 0));
+  const raw = round2(subtotal + taxTotal);
+  const grandTotal = s.gst.roundOff ? Math.round(raw) : raw;
+  return { rows, subtotal, taxLines, taxTotal, roundOff: round2(grandTotal - raw), grandTotal, mode, taxEnabled };
+}
+
+/** Problems that must be fixed before a document can be issued. Empty = OK. */
+export function validateForIssue(d: DocDraft, layout: Layout, s: SettingsForDoc, c: Computed): string[] {
+  const errs: string[] = [];
+  if (!d.billTo.name.trim()) errs.push("Choose or enter a customer.");
+  if (!isIsoDate(d.date)) errs.push("Enter a valid date.");
+  if (d.dueDate && !isIsoDate(d.dueDate)) errs.push(`Enter a valid ${d.docType === "quotation" ? "valid-until" : "due"} date.`);
+  if (d.dueDate && isIsoDate(d.date) && d.dueDate < d.date) errs.push(`The ${d.docType === "quotation" ? "valid-until" : "due"} date is before the document date.`);
+  if (d.billTo.gstin && !isValidGstin(d.billTo.gstin)) errs.push("The customer's GSTIN doesn't look valid.");
+  if (!stateName(d.placeOfSupply)) errs.push("Choose the place of supply.");
+  if (!c.rows.length) errs.push("Add at least one item.");
+  const desc = layout.columns.find((x) => x.role === "description");
+  for (const r of c.rows) {
+    const row = d.rows[r.index];
+    const n = c.rows.indexOf(r) + 1;
+    if (desc && !String(row.cells[desc.id] ?? "").trim()) errs.push(`Row ${n}: add a description.`);
+    for (const col of layout.columns) {
+      if (!isNumeric(col) || col.type === "calculated") continue;
+      if (Number.isNaN(parseNum(row.cells[col.id]))) errs.push(`Row ${n}: “${col.label}” is not a number.`);
+    }
+    if (c.taxEnabled && layout.gstColumn && !s.gst.rates.includes(r.gstRate)) errs.push(`Row ${n}: GST ${r.gstRate}% is not one of your rates (Settings → GST).`);
+  }
+  if (c.grandTotal < 0) errs.push("The total can't be negative.");
+  return errs.slice(0, 8);
+}
+
+const fmtNumber = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 3 }).format(n);
+
+export function docTitle(docType: DocType, s: SettingsForDoc): string {
+  if (docType === "quotation") return "QUOTATION";
+  if (s.gst.enabled && s.gst.registrationType === "regular") return "TAX INVOICE";
+  return s.gst.registrationType === "composition" ? "BILL OF SUPPLY" : "INVOICE";
+}
+
+/** Turns a draft + calculations into exactly what goes on paper. */
+export function buildRenderModel(opts: {
+  draft: DocDraft; layout: Layout; settings: SettingsForDoc; computed: Computed; docNo: string; watermark?: string;
+}): RenderModel {
+  const { draft: d, layout, settings: s, computed: c, docNo } = opts;
+  const taxCols = c.taxEnabled;
+  const cols = layout.columns.filter((x) => !x.hidden && (taxCols || x.role !== "gstRate"));
+
+  const partyLines = (p: Party) => [
+    p.name, ...p.address.split("\n").map((x) => x.trim()).filter(Boolean),
+    p.gstin ? `GSTIN: ${p.gstin}` : "",
+    p.stateCode ? `State: ${p.stateCode} – ${stateName(p.stateCode)}` : "",
+    p.phone ? `Phone: ${p.phone}` : "",
+  ].filter(Boolean);
+  const parties = [{ heading: "Bill to", lines: partyLines(d.billTo) }];
+  if (d.shipTo && (d.shipTo.name || d.shipTo.address)) {
+    parties.push({ heading: "Ship to / site", lines: [d.shipTo.name, ...d.shipTo.address.split("\n")].map((x) => x.trim()).filter(Boolean) });
+  }
+
+  const meta: [string, string][] = [
+    [d.docType === "quotation" ? "Quotation No." : "Invoice No.", docNo],
+    ["Date", dmy(d.date)],
+  ];
+  if (d.dueDate) meta.push([d.docType === "quotation" ? "Valid until" : "Due date", dmy(d.dueDate)]);
+  if (taxCols || d.docType === "invoice") meta.push(["Place of supply", `${d.placeOfSupply} – ${stateName(d.placeOfSupply)}`]);
+  for (const f of layout.headerFields) {
+    const v = (d.header[f.id] ?? "").trim();
+    if (v) meta.push([f.label, f.type === "date" ? dmy(v) : v]);
+  }
+
+  const rows = c.rows.map((r, i) => {
+    const raw = d.rows[r.index].cells;
+    return cols.map((col) => {
+      switch (col.type) {
+        case "serial": return String(i + 1);
+        case "calculated":
+        case "currency": return formatINR(r.values[col.id] ?? 0, false);
+        case "number": return raw[col.id]?.trim() ? fmtNumber(r.values[col.id] ?? 0) : "";
+        case "percentage": return raw[col.id]?.trim() ? `${fmtNumber(parseNum(raw[col.id]) || 0)}%` : "";
+        case "date": return raw[col.id] ? dmy(raw[col.id]) : "";
+        default: return raw[col.id] ?? "";
+      }
+    });
+  });
+
+  const totals: [string, string, boolean?][] = [[taxCols ? "Taxable value" : "Total", formatINR(c.subtotal)]];
+  const multi = c.taxLines.filter((t) => t.rate > 0).length > 1;
+  for (const t of c.taxLines) {
+    if (t.rate === 0) continue;
+    const on = multi ? ` on ${formatINR(t.taxable)}` : "";
+    if (c.mode === "IGST") totals.push([`IGST @ ${t.rate}%${on}`, formatINR(t.igst)]);
+    else {
+      totals.push([`CGST @ ${t.rate / 2}%${on}`, formatINR(t.cgst)]);
+      totals.push([`SGST @ ${t.rate / 2}%${on}`, formatINR(t.sgst)]);
+    }
+  }
+  if (c.roundOff !== 0) totals.push(["Round off", formatINR(c.roundOff)]);
+  totals.push([d.docType === "quotation" ? "Total amount" : "Grand total", formatINR(c.grandTotal), true]);
+
+  const sections: RenderModel["sections"] = [];
+  let signature: RenderModel["signature"];
+  for (const sec of layout.sections) {
+    if (!sec.visible) continue;
+    if (sec.kind === "signature") {
+      signature = { forLine: `For ${s.business.legalName}`, name: s.business.signatoryName, title: s.business.signatoryTitle };
+    } else if (sec.kind === "bank") {
+      const b = s.bank;
+      if (!b.accountNumber) continue;
+      sections.push({ title: sec.title, text: [
+        `Account name: ${b.accountName}`, `Account no.: ${b.accountNumber}`,
+        `IFSC: ${b.ifsc}${b.bankName ? `   Bank: ${b.bankName}` : ""}${b.branch ? `, ${b.branch}` : ""}`,
+        b.upiId ? `UPI: ${b.upiId}` : "",
+      ].filter(Boolean).join("\n") });
+    } else {
+      let text = (d.sectionText[sec.id] ?? sec.text ?? "").trim();
+      if (sec.kind === "notes" && s.gst.registrationType === "composition" && d.docType === "invoice") {
+        text = ["Composition taxable person, not eligible to collect tax on supplies.", text].filter(Boolean).join("\n");
+      }
+      if (text) sections.push({ title: sec.title, text });
+    }
+  }
+
+  return {
+    title: docTitle(d.docType, s),
+    accent: s.appearance.accentColor,
+    dark: s.appearance.darkColor,
+    parties,
+    right: meta,
+    table: { columns: cols.map((x) => ({ label: x.label, width: x.width, align: x.align ?? (isNumeric(x) ? "right" : "left") })), rows },
+    totals,
+    amountWords: amountInWords(c.grandTotal),
+    sections,
+    signature,
+    watermark: opts.watermark,
+  };
+}
+
+/** Everything needed to reproduce a saved document exactly, regardless of later setting changes. */
+export type DocSnapshot = {
+  schema: 1;
+  draft: DocDraft;
+  layout: Layout;
+  settings: SettingsForDoc;
+  letterhead: { id: string; version: number; page: { width: number; height: number }; margins: { top: number; bottom: number; left: number; right: number }; filePath: string } | null;
+  computed: Computed;
+};

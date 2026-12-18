@@ -41,7 +41,7 @@ export function sampleModel(s: Settings, n: number): RenderModel {
     title: "TAX INVOICE (SAMPLE)",
     accent: s.appearance.accentColor,
     dark: s.appearance.darkColor,
-    left: { heading: "Bill to", lines: ["Sample Customer Pvt Ltd", "2nd Cross, Kodialbail", "Mangaluru 575003, Karnataka", "GSTIN: 29ABCDE1234F1Z5"] },
+    parties: [{ heading: "Bill to", lines: ["Sample Customer Pvt Ltd", "2nd Cross, Kodialbail", "Mangaluru 575003, Karnataka", "GSTIN: 29ABCDE1234F1ZW"] }],
     right: [
       ["Invoice No.", `${s.numbering.invoice.prefix}/26-27/0001`],
       ["Date", dmy(todayIso())],

@@ -1,9 +1,12 @@
 "use client";
 import { fyOf, todayIso } from "../dates";
 import { formatDocNo, type DocType } from "../numbering";
+import type { DocDraft } from "../document";
+import { defaultLayout, type Layout } from "../layout";
+import { validateCustomer, validateItem, type Customer, type Item } from "../records";
 import { mergeSettings, SECTIONS, validateSection, type SectionKey } from "../settings";
 import { getSupabase } from "../supabase/client";
-import { validateMargins, type Checklist, type Letterhead, type Store } from "./types";
+import { validateMargins, type Checklist, type DocRecord, type DraftRecord, type Letterhead, type Store } from "./types";
 
 /** Live store: your Supabase project. Row Level Security limits every query to your own rows. */
 
@@ -14,6 +17,29 @@ type LhRow = {
 const toLh = (r: LhRow): Letterhead => ({
   id: r.id, version: r.version, label: r.label, sourceType: r.source_type, filePath: r.file_path,
   page: r.page, margins: r.margins, isActive: r.is_active, createdAt: r.created_at,
+});
+
+type CustRow = { id: string; name: string; contact_person: string; gstin: string; state_code: string; billing_address: string; shipping_address: string; email: string; phone: string; notes: string; archived: boolean; updated_at: string };
+const toCustomer = (r: CustRow): Customer => ({
+  id: r.id, name: r.name, contactPerson: r.contact_person, gstin: r.gstin, stateCode: r.state_code, billingAddress: r.billing_address,
+  shippingAddress: r.shipping_address, email: r.email, phone: r.phone, notes: r.notes, archived: r.archived, updatedAt: r.updated_at,
+});
+const fromCustomer = (c: Omit<Customer, "id" | "updatedAt">) => ({
+  name: c.name, contact_person: c.contactPerson, gstin: c.gstin, state_code: c.stateCode, billing_address: c.billingAddress,
+  shipping_address: c.shippingAddress, email: c.email, phone: c.phone, notes: c.notes,
+});
+type ItemRow = { id: string; name: string; description: string; hsn_sac: string; unit: string; rate: number | string; gst_rate: number | string | null; archived: boolean; updated_at: string };
+const toItem = (r: ItemRow): Item => ({
+  id: r.id, name: r.name, description: r.description, hsnSac: r.hsn_sac, unit: r.unit, rate: Number(r.rate),
+  gstRate: r.gst_rate === null ? null : Number(r.gst_rate), archived: r.archived, updatedAt: r.updated_at,
+});
+type DocRow = { id: string; doc_type: DocRecord["docType"]; doc_no: string; fy: string; seq: number; doc_date: string; customer_id: string | null; customer_name: string;
+  subtotal: number | string; tax_total: number | string; grand_total: number | string; paid: number | string; status: DocRecord["status"]; pdf_path: string | null; created_at: string; snapshot?: DocRecord["snapshot"] };
+const DOC_COLS = "id, doc_type, doc_no, fy, seq, doc_date, customer_id, customer_name, subtotal, tax_total, grand_total, paid, status, pdf_path, created_at";
+const toDoc = (r: DocRow): DocRecord => ({
+  id: r.id, docType: r.doc_type, docNo: r.doc_no, fy: r.fy, seq: r.seq, date: r.doc_date, customerId: r.customer_id, customerName: r.customer_name,
+  subtotal: Number(r.subtotal), taxTotal: Number(r.tax_total), grandTotal: Number(r.grand_total), paid: Number(r.paid), status: r.status,
+  pdfPath: r.pdf_path, createdAt: r.created_at, snapshot: r.snapshot,
 });
 
 /** Turns database/network errors into plain messages. */
@@ -137,6 +163,125 @@ export function createLiveStore(): Store {
       };
     },
     async signOut() { await sb().auth.signOut(); },
+
+    // ---- customers & items ----
+    async listCustomers(includeArchived = false) {
+      let q = sb().from("customers").select("*").order("name");
+      if (!includeArchived) q = q.eq("archived", false);
+      const { data, error } = await q;
+      if (error) throw friendly(error, "Could not load customers.");
+      return (data as CustRow[]).map(toCustomer);
+    },
+    async saveCustomer(c) {
+      const clean = validateCustomer(c);
+      const q = c.id
+        ? sb().from("customers").update(fromCustomer(clean)).eq("id", c.id).select("*").single()
+        : sb().from("customers").insert(fromCustomer(clean)).select("*").single();
+      const { data, error } = await q;
+      if (error) throw friendly(error, "Could not save the customer.");
+      return toCustomer(data as CustRow);
+    },
+    async setCustomerArchived(cid, archived) {
+      const { error } = await sb().from("customers").update({ archived }).eq("id", cid);
+      if (error) throw friendly(error, "Could not update the customer.");
+    },
+    async listItems(includeArchived = false) {
+      let q = sb().from("items").select("*").order("name");
+      if (!includeArchived) q = q.eq("archived", false);
+      const { data, error } = await q;
+      if (error) throw friendly(error, "Could not load items.");
+      return (data as ItemRow[]).map(toItem);
+    },
+    async saveItem(it) {
+      const settings = await store.getSettings();
+      const v = validateItem(it, settings.gst.rates);
+      const row = { name: v.name, description: v.description, hsn_sac: v.hsnSac, unit: v.unit, rate: v.rate, gst_rate: v.gstRate };
+      const q = it.id ? sb().from("items").update(row).eq("id", it.id).select("*").single() : sb().from("items").insert(row).select("*").single();
+      const { data, error } = await q;
+      if (error) throw friendly(error, "Could not save the item.");
+      return toItem(data as ItemRow);
+    },
+    async setItemArchived(iid, archived) {
+      const { error } = await sb().from("items").update({ archived }).eq("id", iid);
+      if (error) throw friendly(error, "Could not update the item.");
+    },
+
+    // ---- layouts & drafts ----
+    async getLayout(docType) {
+      const { data, error } = await sb().from("layouts").select("data, version").eq("doc_type", docType).eq("is_active", true).maybeSingle();
+      if (error) throw friendly(error, "Could not load the layout.");
+      return data ? ({ ...(data.data as Layout), version: data.version as number }) : defaultLayout(docType);
+    },
+    async listDrafts() {
+      const { data, error } = await sb().from("drafts").select("*").order("updated_at", { ascending: false });
+      if (error) throw friendly(error, "Could not load drafts.");
+      return (data as { id: string; doc_type: DraftRecord["docType"]; data: DocDraft; updated_at: string }[])
+        .map((r) => ({ id: r.id, docType: r.doc_type, data: { ...r.data, draftId: r.id }, updatedAt: r.updated_at }));
+    },
+    async getDraft(did) {
+      const { data, error } = await sb().from("drafts").select("*").eq("id", did).maybeSingle();
+      if (error) throw friendly(error, "Could not load the draft.");
+      if (!data) throw new Error("Draft not found. It may have been issued or deleted.");
+      return { id: data.id, docType: data.doc_type, data: { ...(data.data as DocDraft), draftId: data.id }, updatedAt: data.updated_at };
+    },
+    async saveDraft(d) {
+      if (d.draftId) {
+        const { data, error } = await sb().from("drafts").update({ data: d, doc_type: d.docType }).eq("id", d.draftId).select("id");
+        if (error) throw friendly(error, "Could not save the draft.");
+        if (data?.length) return d.draftId;
+      }
+      const { data, error } = await sb().from("drafts").insert({ doc_type: d.docType, data: { ...d, draftId: null } }).select("id").single();
+      if (error) throw friendly(error, "Could not save the draft.");
+      return data.id as string;
+    },
+    async deleteDraft(did) {
+      const { error } = await sb().from("drafts").delete().eq("id", did);
+      if (error) throw friendly(error, "Could not delete the draft.");
+    },
+
+    // ---- documents ----
+    async issueDocument(snap) {
+      const settings = await store.getSettings();
+      const d = snap.draft;
+      const { data, error } = await sb().rpc("issue_document", {
+        p_doc_type: d.docType, p_doc_date: d.date, p_series: settings.numbering[d.docType],
+        p_customer_id: d.customerId, p_customer_name: d.billTo.name, p_subtotal: snap.computed.subtotal,
+        p_tax_total: snap.computed.taxTotal, p_grand_total: snap.computed.grandTotal,
+        p_snapshot: { schema: 1, ...snap, draft: { ...d, draftId: null } },
+        p_letterhead_id: snap.letterhead?.id ?? null, p_layout_version: snap.layout.version, p_draft_id: d.draftId ?? null,
+      });
+      if (error) throw friendly(error, "Could not save the document. Nothing was saved and no number was used.");
+      const issued = (data as { id: string }[])[0];
+      return store.getDocument(issued.id);
+    },
+    async attachPdf(doc, pdf) {
+      const owner = await uid();
+      const safe = doc.docNo.replace(/[^A-Za-z0-9-]+/g, "-");
+      const path = `${owner}/documents/${doc.fy}/${doc.docType}s/${safe}-${doc.id.slice(0, 8)}.pdf`;
+      const up = await sb().storage.from("files").upload(path, new Blob([pdf as BlobPart], { type: "application/pdf" }), { contentType: "application/pdf", upsert: false });
+      if (up.error && !/exists/i.test(up.error.message)) throw friendly(up.error, "The document is saved, but uploading its PDF failed. Use “Make PDF” to try again.");
+      const { error } = await sb().rpc("attach_document_pdf", { p_id: doc.id, p_path: path });
+      if (error) throw friendly(error, "The document is saved, but its PDF could not be linked. Try again.");
+      return { ...doc, pdfPath: path };
+    },
+    async listDocuments(opts = {}) {
+      let q = sb().from("documents").select(DOC_COLS).order("created_at", { ascending: false }).limit(opts.limit ?? 1000);
+      if (opts.docType) q = q.eq("doc_type", opts.docType);
+      const { data, error } = await q;
+      if (error) throw friendly(error, "Could not load documents.");
+      return (data as DocRow[]).map(toDoc);
+    },
+    async getDocument(did) {
+      const { data, error } = await sb().from("documents").select("*").eq("id", did).single();
+      if (error || !data) throw friendly(error, "Document not found.");
+      return toDoc(data as DocRow);
+    },
+    async documentPdf(doc) {
+      if (!doc.pdfPath) throw new Error("This document has no PDF yet.");
+      const { data, error } = await sb().storage.from("files").download(doc.pdfPath);
+      if (error || !data) throw friendly(error, "Could not download the PDF.");
+      return new Uint8Array(await data.arrayBuffer());
+    },
   };
   return store;
 }

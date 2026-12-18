@@ -24,8 +24,6 @@ const s = StyleSheet.create({
   body: {},
   title: { fontSize: 14, fontWeight: 700, textAlign: "center", marginBottom: 10, letterSpacing: 0.6 },
   metaRow: { flexDirection: "row", marginBottom: 10 },
-  metaLeft: { width: "56%", paddingRight: 8 },
-  metaRight: { width: "44%" },
   metaHead: { fontSize: 8, fontWeight: 700, letterSpacing: 0.8, marginBottom: 2 },
   metaKV: { flexDirection: "row", marginBottom: 1.5 },
   metaK: { width: "42%", fontWeight: 600 },
@@ -62,13 +60,15 @@ export function DocumentPdf({ model, page, margins, showPageNumbers = true }: {
         <Text style={[s.title, { color: model.accent }]}>{model.title}</Text>
 
         <View style={s.metaRow} wrap={false}>
-          <View style={s.metaLeft}>
-            <Text style={[s.metaHead, { color: model.accent }]}>{model.left.heading.toUpperCase()}</Text>
-            {model.left.lines.map((l, i) => (
-              <Text key={i} style={i === 0 ? { fontWeight: 700 } : undefined}>{l}</Text>
-            ))}
-          </View>
-          <View style={s.metaRight}>
+          {model.parties.map((p, pi) => (
+            <View key={pi} style={{ width: model.parties.length > 1 ? "30%" : "56%", paddingRight: 8 }}>
+              <Text style={[s.metaHead, { color: model.accent }]}>{p.heading.toUpperCase()}</Text>
+              {p.lines.map((l, i) => (
+                <Text key={i} style={i === 0 ? { fontWeight: 700 } : undefined}>{l}</Text>
+              ))}
+            </View>
+          ))}
+          <View style={{ width: model.parties.length > 1 ? "40%" : "44%" }}>
             {model.right.map(([k, v], i) => (
               <View key={i} style={s.metaKV}>
                 <Text style={s.metaK}>{k}</Text>
@@ -123,6 +123,12 @@ export function DocumentPdf({ model, page, margins, showPageNumbers = true }: {
           </View>
         ) : null}
         </View>
+
+        {model.watermark ? (
+          <Text fixed style={{ position: "absolute", top: page.height / 2 - 40, left: 0, right: 0, textAlign: "center", fontSize: 72, fontWeight: 700, color: "#000000", opacity: 0.06, transform: "rotate(-30deg)" }}>
+            {model.watermark}
+          </Text>
+        ) : null}
 
         {showPageNumbers ? (
           <Text
