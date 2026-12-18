@@ -336,7 +336,7 @@ export function DocumentEditor({ docType }: { docType: DocType }) {
                 ) : (
                   <Field key={s.id} label={s.title}>{(id) => <textarea id={id} className="input min-h-20" placeholder={s.kind === "notes" ? "Optional notes for the customer" : ""} value={draft.sectionText[s.id] ?? s.text ?? ""} onChange={(e) => setDraft((d) => ({ ...d, sectionText: { ...d.sectionText, [s.id]: e.target.value } }))} />}</Field>
                 ))}
-                <p className="text-xs text-muted">Add, rename, reorder or hide sections and columns in Settings (Phase 3).</p>
+                <p className="text-xs text-muted">Change columns, fields and sections in <Link className="font-semibold text-accent" href={`${base}/settings#layout-${docType}`}>Settings → {LABEL[docType]} layout</Link>.</p>
               </div>
             </section>
           </div>

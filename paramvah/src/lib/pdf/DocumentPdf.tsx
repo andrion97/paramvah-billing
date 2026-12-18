@@ -108,7 +108,13 @@ export function DocumentPdf({ model, page, margins, showPageNumbers = true }: {
           ) : null}
         </View>
 
-        {model.sections.filter((x) => x.text).map((sec, i) => (
+        {model.sections.filter((x) => x.text || x.signature).map((sec, i) => sec.signature ? (
+          <View key={i} style={s.sign} wrap={false}>
+            <Text style={{ fontWeight: 700 }}>{sec.signature.forLine}</Text>
+            <Text style={{ marginTop: 34 }}>{sec.signature.name || ""}</Text>
+            <Text style={{ color: "#555555" }}>{sec.signature.title || "Authorised Signatory"}</Text>
+          </View>
+        ) : (
           <View key={i} wrap={false}>
             <Text style={[s.secTitle, { color: model.accent }]}>{sec.title}</Text>
             <Text>{sec.text}</Text>

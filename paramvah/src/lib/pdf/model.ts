@@ -10,7 +10,7 @@ export type RenderModel = {
   table: { columns: RenderColumn[]; rows: string[][] };
   totals: [string, string, boolean?][];
   amountWords?: string;
-  sections: { title: string; text: string }[];
+  sections: { title: string; text: string; signature?: { forLine: string; name?: string; title?: string } }[];
   signature?: { forLine: string; name?: string; title?: string };
   footerNote?: string;
   watermark?: string; // e.g. "PREVIEW" on unsaved documents

@@ -2,7 +2,7 @@
 import { fyOf, todayIso } from "../dates";
 import { formatDocNo, type DocType } from "../numbering";
 import type { DocDraft } from "../document";
-import { defaultLayout, type Layout } from "../layout";
+import { defaultLayout, validateLayout, type Layout } from "../layout";
 import { validateCustomer, validateItem, type Customer, type Item } from "../records";
 import { mergeSettings, SECTIONS, validateSection, type SectionKey } from "../settings";
 import { getSupabase } from "../supabase/client";
@@ -211,6 +211,13 @@ export function createLiveStore(): Store {
       const { data, error } = await sb().from("layouts").select("data, version").eq("doc_type", docType).eq("is_active", true).maybeSingle();
       if (error) throw friendly(error, "Could not load the layout.");
       return data ? ({ ...(data.data as Layout), version: data.version as number }) : defaultLayout(docType);
+    },
+    async saveLayout(docType, layout) {
+      const errs = validateLayout(layout);
+      if (errs.length) throw new Error(errs.join(" "));
+      const { data, error } = await sb().rpc("save_layout", { p_doc_type: docType, p_data: layout });
+      if (error) throw friendly(error, "Could not save the layout. Nothing was changed.");
+      return { ...layout, version: Number(data) };
     },
     async listDrafts() {
       const { data, error } = await sb().from("drafts").select("*").order("updated_at", { ascending: false });

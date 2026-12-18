@@ -1,23 +1,25 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { GST_STATES } from "@/lib/gst";
 import { PATTERNS, formatDocNo, type DocType } from "@/lib/numbering";
 import { fyOf, todayIso } from "@/lib/dates";
 import type { SectionKey, Settings as SettingsT } from "@/lib/settings";
 import { PageBody, PageHeader } from "../Shell";
 import { useStore } from "../StoreProvider";
-import { Button, EmptyState, Field, Skeleton, Toggle, useAction } from "../ui/controls";
+import { Button, Field, Skeleton, Toggle, useAction } from "../ui/controls";
 import { LetterheadTab } from "./LetterheadTab";
-import { LayoutTemplate } from "lucide-react";
+import { LayoutEditor } from "../layout/LayoutEditor";
 
 const TABS: [string, string, number?][] = [
   ["business", "Business"], ["bank", "Bank"], ["gst", "GST"], ["numbering", "Numbering"], ["terms", "Terms"],
-  ["appearance", "Appearance"], ["letterhead", "Letterhead"], ["layout-quotation", "Quotation layout", 3], ["layout-invoice", "Invoice layout", 3],
+  ["appearance", "Appearance"], ["letterhead", "Letterhead"], ["layout-quotation", "Quotation layout"], ["layout-invoice", "Invoice layout"],
 ];
 
 export function SettingsPage() {
   const { settings } = useStore();
   const [tab, setTab] = useState("business");
+  const layoutDirty = useRef(false);
+  const onDirtyChange = useCallback((d: boolean) => { layoutDirty.current = d; }, []);
 
   useEffect(() => {
     const fromHash = () => { const h = location.hash.slice(1); if (TABS.some((t) => t[0] === h)) setTab(h); };
@@ -25,12 +27,20 @@ export function SettingsPage() {
     window.addEventListener("hashchange", fromHash);
     return () => window.removeEventListener("hashchange", fromHash);
   }, []);
-  const pick = (t: string) => { setTab(t); history.replaceState(null, "", `#${t}`); };
+  // Keep the active tab visible on phones, where the tab bar scrolls sideways.
+  useEffect(() => { document.querySelector('[role="tab"][aria-selected="true"]')?.scrollIntoView({ inline: "center", block: "nearest" }); }, [tab]);
+
+  const pick = (t: string) => {
+    if (t === tab) return;
+    if (layoutDirty.current && !window.confirm("You have unsaved layout changes. Leave without saving?")) return;
+    layoutDirty.current = false;
+    setTab(t); history.replaceState(null, "", `#${t}`);
+  };
 
   return (
     <>
       <PageHeader title="Settings" />
-      <PageBody>
+      <PageBody wide={tab.startsWith("layout")}>
         <div role="tablist" className="mb-4.5 flex gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]">
           {TABS.map(([id, label, phase]) => (
             <button key={id} role="tab" aria-selected={tab === id} onClick={() => pick(id)}
@@ -48,11 +58,7 @@ export function SettingsPage() {
           : tab === "terms" ? <TermsForm s={settings} />
           : tab === "appearance" ? <AppearanceForm s={settings} />
           : tab === "letterhead" ? <LetterheadTab />
-          : (
-            <div className="card"><EmptyState icon={<LayoutTemplate />} title="Layout customisation arrives in Phase 3">
-              Add, rename, reorder, hide and size columns, header fields and sections — separately for quotations and invoices — with a live preview.
-            </EmptyState></div>
-          )}
+          : <LayoutEditor key={tab} docType={tab === "layout-quotation" ? "quotation" : "invoice"} onDirtyChange={onDirtyChange} />}
       </PageBody>
     </>
   );

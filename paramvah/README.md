@@ -6,10 +6,11 @@ GST quotations and invoices on your own letterhead. The app is built with **Next
 - **`/demo`** is the full app with a fictional business. Visitors' data stays in their own browser (localStorage and IndexedDB), and nothing is uploaded.
 - **`/app`** is your real app. Only the owner's account can sign in, and Postgres Row Level Security protects every row.
 
-> **Status: Phase 2.**
+> **Status: Phase 3.**
 > - **Phase 1:** setup, sign-in, settings, letterhead and test PDFs.
 > - **Phase 2:** customers, items, new quotations and invoices with a live preview, drafts, issuing with numbers, saved PDFs, and a dashboard with recent documents.
-> - **Still to come:** layout customisation (Phase 3), history and payments (Phase 4) and email (Phase 5).
+> - **Phase 3:** quotation and invoice layouts you can customise (columns, header fields, sections, title and labels) with a live preview. Saved as versions.
+> - **Still to come:** history and payments (Phase 4) and email (Phase 5).
 
 ---
 
@@ -31,7 +32,7 @@ You need free accounts on **GitHub**, **Vercel** and **Supabase**. You can sign 
    - creates a private `files` storage bucket.
 
    It's safe to run again.
-4. Run [`supabase/migrations/0002_documents.sql`](supabase/migrations/0002_documents.sql) the same way. It adds the function that issues documents and numbers them in one step.
+4. Run [`supabase/migrations/0002_documents.sql`](supabase/migrations/0002_documents.sql) and then [`0003_layouts.sql`](supabase/migrations/0003_layouts.sql) the same way.
 5. **Stop strangers signing up.** Go to **Authentication → Sign In / Providers**. Keep **Email** on, and turn **Allow new users to sign up** off. Save.
 6. **Create your login.** Go to **Authentication → Users → Add user → Create new user**. Enter your email (for example `Paramvahconstructions24@gmail.com`) and a strong password, tick **Auto Confirm User**, and click Create.
 7. **Copy two values** from **Project Settings → API Keys** (or **Data API**):
@@ -80,6 +81,43 @@ npm test                     # unit tests (GST, numbering, rupees, dates)
 ```
 
 ---
+
+## Updating to a new phase without the terminal
+
+1. Unzip the **changes-only** zip for the phase. Open the folder inside it.
+2. On github.com, open your repository and click **Add file → Upload files**.
+3. Select everything *inside* the folder (Ctrl+A or Cmd+A) and drag it onto the page. Use Chrome or Edge, which can drag folders.
+4. Type a commit message such as `Phase 3`, choose **Commit directly to the main branch**, then click **Commit changes**. Vercel redeploys by itself.
+5. If the phase has a new file in `supabase/migrations/`, open it in Notepad or TextEdit, copy all of it, then paste it into **Supabase → SQL Editor → New query** and click **Run**.
+
+## Phase 3: what to test
+
+Go to **Settings → Invoice layout** (and **Quotation layout**). Nothing changes until you click **Save layout**.
+
+1. **Columns.**
+   - Rename **Unit** to `UoM`.
+   - Drag **HSN/SAC** to the end. You can also drag with the keyboard: focus the grip, press Space, use the arrow keys, then press Space again.
+   - Change a width and watch the coloured width bar and the preview.
+2. **New columns.**
+   - Add a **Percentage** column called `Disc %`.
+   - Add a **Calculated** column `Discount (₹)` = Amount × Disc % ÷ 100.
+   - Add a calculated column `Net (₹)` = Amount − Discount (₹).
+   - Under the list, set **Column that feeds the totals** to `Net (₹)`.
+3. **Warnings.**
+   - Try deleting **Qty**. You're told the Amount formula uses it; click Cancel.
+   - Try deleting `Net (₹)`. You're told to choose another totals column first.
+4. **Hide a column.** Click the eye on a column. It stays in the document editor but isn't printed, which is useful for cost price.
+5. **Dropdown and date columns.** Add a **Dropdown** column. Open it with ›, type choices such as `Yes, No`, and check it shows as a dropdown in the invoice editor.
+6. **Header fields.** Add `Delivery date` as a Date field and drag it to the top. Fields left empty are left off the PDF.
+7. **Sections.**
+   - Add a custom section `Warranty` with default text.
+   - Drag **Signature** above it and hide **Notes**.
+   - Delete **Bank details**, then add it back with the button under the list.
+8. **Title and labels.** Set the quotation title to `ESTIMATE` and the customer heading to `Client`.
+9. **Save, then use it.**
+   - Save the layout, make an invoice, and check the new columns, totals and PDF.
+   - Open an invoice you issued before the change. Its PDF is unchanged.
+10. **Restore default.** Click **Restore default** and then **Save layout** to go back to the standard layout. Older versions are kept.
 
 ## Updating from Phase 1 to Phase 2
 
@@ -147,6 +185,7 @@ npm test                     # unit tests (GST, numbering, rupees, dates)
 | Saving | The record (with a full snapshot of values, layout, settings and letterhead) is committed first. The PDF is then built from that snapshot and attached once. If the upload fails, the document is still complete and **Make PDF** rebuilds the identical file |
 | Immutability | Trigger blocks deletes and edits to issued documents; storage has no update or delete policy |
 | PDFs | `@react-pdf/renderer` lays out the content inside the margins; `pdf-lib` places your letterhead PDF under every page. Runs in the browser, so the preview and the saved PDF match exactly |
+| Layouts | Columns (8 types, including calculated with a step-by-step formula builder), header fields and sections, stored as JSON and saved as **versions** by `save_layout()`. Every issued document keeps its own copy, so later layout changes never alter it |
 | Previews | `pdfjs-dist` draws pages to canvas (works on phones) |
 | Demo | Same UI and logic, with a browser-only store (`src/lib/store/demo.ts`) |
 
@@ -158,5 +197,6 @@ src/
                   records (customers/items), pdf/, store/ (live + demo), supabase/
 supabase/migrations/0001_init.sql        database schema & security
 supabase/migrations/0002_documents.sql   issue_document(): numbering + save in one transaction
+supabase/migrations/0003_layouts.sql     save_layout(): saves each layout as a new version
 tests/            unit tests (npm test)
 ```

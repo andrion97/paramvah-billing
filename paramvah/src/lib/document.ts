@@ -139,7 +139,8 @@ export function validateForIssue(d: DocDraft, layout: Layout, s: SettingsForDoc,
 
 const fmtNumber = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 3 }).format(n);
 
-export function docTitle(docType: DocType, s: SettingsForDoc): string {
+export function docTitle(docType: DocType, s: SettingsForDoc, layout?: Layout): string {
+  if (layout?.title?.trim()) return layout.title.trim().toUpperCase();
   if (docType === "quotation") return "QUOTATION";
   if (s.gst.enabled && s.gst.registrationType === "regular") return "TAX INVOICE";
   return s.gst.registrationType === "composition" ? "BILL OF SUPPLY" : "INVOICE";
@@ -159,17 +160,18 @@ export function buildRenderModel(opts: {
     p.stateCode ? `State: ${p.stateCode} – ${stateName(p.stateCode)}` : "",
     p.phone ? `Phone: ${p.phone}` : "",
   ].filter(Boolean);
-  const parties = [{ heading: "Bill to", lines: partyLines(d.billTo) }];
+  const L = layout.labels ?? {};
+  const parties = [{ heading: L.billTo || "Bill to", lines: partyLines(d.billTo) }];
   if (d.shipTo && (d.shipTo.name || d.shipTo.address)) {
-    parties.push({ heading: "Ship to / site", lines: [d.shipTo.name, ...d.shipTo.address.split("\n")].map((x) => x.trim()).filter(Boolean) });
+    parties.push({ heading: L.shipTo || "Ship to / site", lines: [d.shipTo.name, ...d.shipTo.address.split("\n")].map((x) => x.trim()).filter(Boolean) });
   }
 
   const meta: [string, string][] = [
-    [d.docType === "quotation" ? "Quotation No." : "Invoice No.", docNo],
-    ["Date", dmy(d.date)],
+    [L.number || (d.docType === "quotation" ? "Quotation No." : "Invoice No."), docNo],
+    [L.date || "Date", dmy(d.date)],
   ];
-  if (d.dueDate) meta.push([d.docType === "quotation" ? "Valid until" : "Due date", dmy(d.dueDate)]);
-  if (taxCols || d.docType === "invoice") meta.push(["Place of supply", `${d.placeOfSupply} – ${stateName(d.placeOfSupply)}`]);
+  if (d.dueDate) meta.push([L.due || (d.docType === "quotation" ? "Valid until" : "Due date"), dmy(d.dueDate)]);
+  if (taxCols || d.docType === "invoice") meta.push([L.placeOfSupply || "Place of supply", `${d.placeOfSupply} – ${stateName(d.placeOfSupply)}`]);
   for (const f of layout.headerFields) {
     const v = (d.header[f.id] ?? "").trim();
     if (v) meta.push([f.label, f.type === "date" ? dmy(v) : v]);
@@ -205,11 +207,11 @@ export function buildRenderModel(opts: {
   totals.push([d.docType === "quotation" ? "Total amount" : "Grand total", formatINR(c.grandTotal), true]);
 
   const sections: RenderModel["sections"] = [];
-  let signature: RenderModel["signature"];
   for (const sec of layout.sections) {
     if (!sec.visible) continue;
     if (sec.kind === "signature") {
-      signature = { forLine: `For ${s.business.legalName}`, name: s.business.signatoryName, title: s.business.signatoryTitle };
+      // placed where it sits in the section order
+      sections.push({ title: sec.title, text: "", signature: { forLine: `For ${s.business.legalName}`, name: s.business.signatoryName, title: s.business.signatoryTitle } });
     } else if (sec.kind === "bank") {
       const b = s.bank;
       if (!b.accountNumber) continue;
@@ -228,7 +230,7 @@ export function buildRenderModel(opts: {
   }
 
   return {
-    title: docTitle(d.docType, s),
+    title: docTitle(d.docType, s, layout),
     accent: s.appearance.accentColor,
     dark: s.appearance.darkColor,
     parties,
@@ -237,7 +239,6 @@ export function buildRenderModel(opts: {
     totals,
     amountWords: amountInWords(c.grandTotal),
     sections,
-    signature,
     watermark: opts.watermark,
   };
 }
@@ -251,3 +252,34 @@ export type DocSnapshot = {
   letterhead: { id: string; version: number; page: { width: number; height: number }; margins: { top: number; bottom: number; left: number; right: number }; filePath: string } | null;
   computed: Computed;
 };
+
+/** A realistic sample document for previewing a layout while it's being edited. */
+export function sampleDraftForLayout(docType: DocType, layout: Layout, settings: Settings): DocDraft {
+  const d = newDraft(docType, settings, layout);
+  d.billTo = { name: "Sample Customer Pvt Ltd", address: "2nd Cross, Kodialbail\nMangaluru 575003", gstin: "29ABCDE1234F1ZW", stateCode: "29", phone: "+91 98450 00000", email: "" };
+  d.shipTo = { name: "Site: Lakeview Residency", address: "Kavoor, Mangaluru" };
+  d.placeOfSupply = "29";
+  const works: [string, string, number, number][] = [
+    ["RCC M20 for footings incl. shuttering", "cum", 18, 7850], ["Steel reinforcement Fe500D", "kg", 2450, 78],
+    ["Solid block masonry 200 mm", "sqm", 210, 980], ["Vitrified tiles 600 × 600", "sqm", 140, 1150],
+  ];
+  d.rows = works.map(([desc, unit, qty, rate], i) => {
+    const r = blankRow(layout, settings);
+    for (const c of layout.columns) {
+      if (c.role === "description") r.cells[c.id] = desc;
+      else if (c.role === "unit") r.cells[c.id] = unit;
+      else if (c.role === "qty") r.cells[c.id] = String(qty);
+      else if (c.role === "rate") r.cells[c.id] = String(rate);
+      else if (c.role) continue;
+      else if (c.type === "text") r.cells[c.id] = ["As per drawing", "Approved make", "Grade A", "—"][i];
+      else if (c.type === "number" || c.type === "currency") r.cells[c.id] = String((i + 1) * 5);
+      else if (c.type === "percentage") r.cells[c.id] = String([5, 0, 10, 2][i]);
+      else if (c.type === "date") r.cells[c.id] = d.date;
+      else if (c.type === "dropdown") r.cells[c.id] = c.options?.[i % (c.options.length || 1)] ?? "";
+    }
+    return r;
+  });
+  for (const f of layout.headerFields) d.header[f.id] = f.type === "date" ? d.date : f.type === "number" ? "1" : `Sample ${f.label.toLowerCase()}`;
+  d.sectionText.notes = "Work will start within 7 days of the advance payment.";
+  return d;
+}

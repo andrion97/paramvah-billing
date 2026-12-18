@@ -23,7 +23,8 @@ type Props = {
 
 /** Editable item table: a grid on laptops, one card per row on phones. Rows can be dragged to reorder. */
 export function ItemsTable({ layout, rows, setRows, items, settings, taxEnabled, calc }: Props) {
-  const cols = useMemo(() => layout.columns.filter((c) => !c.hidden && (taxEnabled || c.role !== "gstRate")), [layout, taxEnabled]);
+  // Hidden columns are still filled in here (e.g. cost price for a formula); they just aren't printed.
+  const cols = useMemo(() => layout.columns.filter((c) => taxEnabled || c.role !== "gstRate"), [layout, taxEnabled]);
   const minOf = (c: Column) =>
     c.type === "serial" ? 26 : c.role === "description" ? 190 : c.type === "date" ? 120 : c.type === "calculated" ? 92 : c.type === "currency" ? 80 : c.role === "unit" ? 54 : c.role === "gstRate" ? 68 : 60;
   const template = `24px ${cols.map((c) => `minmax(${minOf(c)}px, ${c.width}fr)`).join(" ")} 52px`;
@@ -68,7 +69,7 @@ export function ItemsTable({ layout, rows, setRows, items, settings, taxEnabled,
         <div style={{ ["--cols" as string]: template, ["--minw" as string]: `${minWidth}px` } as CSSProperties} className="md:min-w-[var(--minw)]">
             <div className="hidden gap-1.5 bg-[#f6f6f8] px-2 py-2 text-xs font-semibold text-muted md:grid md:[grid-template-columns:var(--cols)]">
               <span />
-              {cols.map((c) => <span key={c.id} className={`truncate ${isNumeric(c) ? "text-right" : c.type === "serial" || c.role === "gstRate" ? "text-center" : ""}`} title={c.label}>{c.label}</span>)}
+              {cols.map((c) => <span key={c.id} className={`truncate ${isNumeric(c) ? "text-right" : c.type === "serial" || c.role === "gstRate" ? "text-center" : ""} ${c.hidden ? "italic opacity-70" : ""}`} title={c.hidden ? `${c.label} (not printed)` : c.label}>{c.label}{c.hidden ? <span className="ml-1 text-[10px] font-normal">(not printed)</span> : null}</span>)}
               <span />
             </div>
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
@@ -118,7 +119,7 @@ const Row = memo(function Row({ row, index, cols, template, items, rates, calcKe
       <div className="grid grid-cols-2 gap-2 md:contents">
         {cols.map((c) => (
           <div key={c.id} className={`min-w-0 ${c.role === "description" ? "col-span-2 md:col-span-1" : ""} ${c.type === "serial" ? "hidden md:block" : ""}`}>
-            <span className="mb-1 block text-[11.5px] font-semibold text-muted md:hidden">{c.label}</span>
+            <span className="mb-1 block text-[11.5px] font-semibold text-muted md:hidden">{c.label}{c.hidden ? " (not printed)" : ""}</span>
             <Cell col={c} row={row} index={index} calc={calc} items={items} rates={rates} setCell={setCell} fillFromItem={fillFromItem} />
           </div>
         ))}

@@ -55,6 +55,8 @@ export interface Store {
   saveItem(i: Partial<Item> & { id?: string }): Promise<Item>;
   setItemArchived(id: string, archived: boolean): Promise<void>;
   getLayout(docType: DocType): Promise<Layout>;
+  /** Saves as a new version and makes it active. Old documents keep their own copy. */
+  saveLayout(docType: DocType, layout: Layout): Promise<Layout>;
   listDrafts(): Promise<DraftRecord[]>;
   getDraft(id: string): Promise<DraftRecord>;
   saveDraft(d: DocDraft): Promise<string>;

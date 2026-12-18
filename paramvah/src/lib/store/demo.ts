@@ -1,7 +1,7 @@
 "use client";
 import { fyOf, todayIso } from "../dates";
 import type { DocDraft } from "../document";
-import { defaultLayout } from "../layout";
+import { defaultLayout, validateLayout, type Layout } from "../layout";
 import { formatDocNo, type DocType } from "../numbering";
 import { A4 } from "../pdf/model";
 import { validateCustomer, validateItem, type Customer, type Item } from "../records";
@@ -23,6 +23,7 @@ type DemoState = {
   items: Item[];
   drafts: DraftRecord[];
   documents: DocRecord[];
+  layouts: Partial<Record<DocType, Layout>>;
 };
 
 const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms)); // makes loading states visible, like the real app
@@ -55,6 +56,7 @@ function load(): DemoState {
   return {
     settings: s.settings ?? demoSettings(), letterheads: s.letterheads ?? [], counters: s.counters ?? {}, log: s.log ?? [],
     customers: s.customers ?? sampleCustomers(), items: s.items ?? sampleItems(), drafts: s.drafts ?? [], documents: s.documents ?? [],
+    layouts: s.layouts ?? {},
   };
 }
 function save(s: DemoState) {
@@ -217,7 +219,18 @@ export function createDemoStore(): Store {
     },
 
     // ---- layouts & drafts ----
-    async getLayout(docType) { return defaultLayout(docType); },
+    async getLayout(docType) { return load().layouts[docType] ?? defaultLayout(docType); },
+    async saveLayout(docType, layout) {
+      await delay();
+      const errs = validateLayout(layout);
+      if (errs.length) throw new Error(errs.join(" "));
+      const s = load();
+      const saved = { ...layout, version: (s.layouts[docType]?.version ?? 0) + 1 };
+      s.layouts[docType] = saved;
+      s.log.push({ at: now(), action: "layout.save", details: { docType, version: saved.version } });
+      save(s);
+      return saved;
+    },
     async listDrafts() { return [...load().drafts].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); },
     async getDraft(did) {
       const d = load().drafts.find((x) => x.id === did);
