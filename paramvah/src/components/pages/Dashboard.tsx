@@ -14,7 +14,7 @@ import { Button, EmptyState, Pill, Skeleton, useAction } from "../ui/controls";
 
 
 export function Dashboard() {
-  const { store, settings } = useStore();
+  const { store, settings, allowed } = useStore();
   const { busy, run } = useAction();
   const [check, setCheck] = useState<Checklist | null>(null);
   const [docs, setDocs] = useState<DocRecord[] | null>(null);
@@ -78,7 +78,7 @@ export function Dashboard() {
       <PageHeader title="Dashboard" sub={settings ? settings.business.tradeName || settings.business.legalName : undefined}
         actions={<>
           <Link href={`${base}/quotations/new`} className="inline-flex items-center gap-2 rounded-lg border border-line bg-white px-3.5 py-2 font-semibold hover:bg-[#fafafb]"><FileText className="size-4" /><span className="hidden sm:inline">New quotation</span></Link>
-          <Link href={`${base}/invoices/new`} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 font-semibold text-white hover:brightness-110"><ReceiptText className="size-4" />New invoice</Link>
+          {allowed("issueInvoice") ? <Link href={`${base}/invoices/new`} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 font-semibold text-white hover:brightness-110"><ReceiptText className="size-4" />New invoice</Link> : null}
         </>} />
       <PageBody>
         <div className="space-y-4">

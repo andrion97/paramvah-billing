@@ -8,7 +8,7 @@ import { validateCustomer, validateItem, type Customer, type Item } from "../rec
 import { demoSettings, SECTIONS, validateSection, type SectionKey, type Settings } from "../settings";
 import { idbClear, idbGet, idbSet } from "./idb";
 import { round2 } from "../money";
-import { validateMargins, type Checklist, type DocRecord, type DraftRecord, type Letterhead, type Payment, type Store } from "./types";
+import { validateMargins, type Checklist, type DocRecord, type DraftRecord, type Invite, type Letterhead, type Member, type Payment, type Store } from "./types";
 
 /**
  * Demo store: everything lives in this browser (localStorage + IndexedDB).
@@ -26,6 +26,9 @@ type DemoState = {
   documents: DocRecord[];
   layouts: Partial<Record<DocType, Layout>>;
   payments: Payment[];
+  workspaceName?: string;
+  members: Member[];
+  invites: Invite[];
 };
 
 const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms)); // makes loading states visible, like the real app
@@ -60,6 +63,13 @@ function load(): DemoState {
     customers: s.customers ?? sampleCustomers(), items: s.items ?? sampleItems(), drafts: s.drafts ?? [], documents: s.documents ?? [],
     layouts: s.layouts ?? {},
     payments: s.payments ?? [],
+    workspaceName: s.workspaceName,
+    members: s.members ?? [
+      { userId: "demo-you", email: "you@demo.example", role: "owner", joinedAt: now(), isMe: true },
+      { userId: "demo-acct", email: "accounts@northwind.example", role: "accountant", joinedAt: now(), isMe: false },
+      { userId: "demo-sales", email: "sales@northwind.example", role: "sales", joinedAt: now(), isMe: false },
+    ],
+    invites: s.invites ?? [],
     // documents saved by earlier versions of the demo lack these fields
     ...(s.documents ? { documents: s.documents.map((d) => Object.assign({ dueDate: d.snapshot?.draft.dueDate || null, cancelReason: null, sourceDocId: null, revisionOf: null }, d) as DocRecord) } : {}),
   };
@@ -360,6 +370,39 @@ export function createDemoStore(): Store {
       if (["converted", "cancelled", "superseded"].includes(d.status)) throw new Error(`${d.docNo} is ${d.status} and can't be changed.`);
       d.status = status; save(s); return d;
     },
+    // ---- workspace & team (simulated in the demo) ----
+    workspace: { id: "demo", name: load().workspaceName ?? "Northwind Builders", role: "owner" },
+    async renameWorkspace(name) { const s = load(); s.workspaceName = name.trim() || s.workspaceName; save(s); },
+    async listMembers() { await delay(60); return load().members; },
+    async listInvites() { await delay(60); return load().invites; },
+    async createInvite(email, role) {
+      await delay();
+      const s = load();
+      const e = email.trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw new Error("Enter a valid email address.");
+      if (s.members.some((m) => m.email.toLowerCase() === e)) throw new Error(`${e} is already in this workspace.`);
+      s.invites = s.invites.map((i) => (i.email === e && i.status === "pending" ? { ...i, status: "revoked" } : i));
+      s.invites.unshift({ id: id(), email: e, role, createdAt: now(), expiresAt: new Date(Date.now() + 7 * 864e5).toISOString(), status: "pending" });
+      save(s);
+      return `${window.location.origin}/invite/demo-${id().slice(0, 8)}`;
+    },
+    async revokeInvite(iid) { const s = load(); s.invites = s.invites.map((i) => (i.id === iid ? { ...i, status: "revoked" } : i)); save(s); },
+    async changeRole(userId, role) {
+      await delay(); const s = load();
+      const m = s.members.find((x) => x.userId === userId);
+      if (!m) throw new Error("Member not found.");
+      if (m.role === "owner") throw new Error("The owner's role can't be changed.");
+      m.role = role; save(s);
+    },
+    async removeMember(userId) {
+      await delay(); const s = load();
+      const m = s.members.find((x) => x.userId === userId);
+      if (m?.role === "owner") throw new Error("The owner can't be removed.");
+      s.members = s.members.filter((x) => x.userId !== userId); save(s);
+    },
+    async uploadLogo(png) { const key = `demo-logo-${Date.now()}`; await idbSet(key, png); return key; },
+    async fileBytes(path) { const b = await idbGet(path); if (!b) throw new Error("File not found in this browser."); return b; },
+
     async documentPdf(doc) {
       if (!doc.pdfPath) throw new Error("This document has no PDF yet.");
       const b = await idbGet(doc.pdfPath);

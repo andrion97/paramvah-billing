@@ -1,5 +1,6 @@
 import { PDFDocument } from "pdf-lib";
 import { A4, MM, type Margins, type PageSize } from "./model";
+import { APP_NAME } from "../brand";
 
 /**
  * Puts the letterhead under every content page. If the letterhead PDF has two pages,
@@ -20,8 +21,8 @@ export async function composeOnLetterhead(contentPdf: Uint8Array, letterheadPdf:
     page.drawPage(p, { x: 0, y: 0, width: bg.width, height: bg.height });
   });
   out.setTitle(content.getTitle() ?? "Document");
-  out.setCreator("Paramvah Billing");
-  out.setProducer("Paramvah Billing");
+  out.setCreator(APP_NAME);
+  out.setProducer(APP_NAME);
   return out.save();
 }
 

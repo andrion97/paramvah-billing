@@ -13,7 +13,7 @@ export type Gst = {
 };
 export type Numbering = Record<DocType, SeriesConfig>;
 export type Terms = { quotation: string; invoice: string; quotationValidityDays: number; invoiceDueDays: number };
-export type Appearance = { accentColor: string; darkColor: string };
+export type Appearance = { accentColor: string; darkColor: string; logoPath?: string };
 
 export type Settings = {
   business: Business; bank: Bank; gst: Gst; numbering: Numbering; terms: Terms; appearance: Appearance;
@@ -24,14 +24,11 @@ export const SECTIONS: SectionKey[] = ["business", "bank", "gst", "numbering", "
 export function defaultSettings(): Settings {
   return {
     business: {
-      legalName: "Paramvah Constructions", tradeName: "Paramvah Constructions",
-      addressLine1: "1st Floor, Udupa Complex", addressLine2: "Opp. Rama Mandira, Kapikad Road",
-      city: "Kinnigoli", pin: "574150", stateCode: "29", phone: "+91 95356 76939",
-      email: "Paramvahconstructions24@gmail.com", website: "www.paramvahconstruction.com",
-      gstin: "29AWZPN6230E1Z0", pan: "AWZPN6230E", signatoryName: "", signatoryTitle: "Authorised Signatory",
+      legalName: "", tradeName: "", addressLine1: "", addressLine2: "", city: "", pin: "", stateCode: "",
+      phone: "", email: "", website: "", gstin: "", pan: "", signatoryName: "", signatoryTitle: "Authorised Signatory",
     },
-    bank: { accountName: "Paramvah Constructions", accountNumber: "", ifsc: "", bankName: "", branch: "", upiId: "" },
-    gst: { enabled: true, registrationType: "regular", rates: [0, 5, 18, 40], defaultRate: 18, codeLabel: "SAC", defaultCode: "9954", roundOff: true },
+    bank: { accountName: "", accountNumber: "", ifsc: "", bankName: "", branch: "", upiId: "" },
+    gst: { enabled: true, registrationType: "regular", rates: [0, 5, 18, 40], defaultRate: 18, codeLabel: "HSN/SAC", defaultCode: "", roundOff: true },
     numbering: {
       quotation: { prefix: "QT", pattern: "{PREFIX}/{FY}/{SEQ}", padding: 4 },
       invoice: { prefix: "INV", pattern: "{PREFIX}/{FY}/{SEQ}", padding: 4 },
@@ -43,7 +40,7 @@ export function defaultSettings(): Settings {
       quotationValidityDays: 30,
       invoiceDueDays: 15,
     },
-    appearance: { accentColor: "#B3080B", darkColor: "#2B2B2E" },
+    appearance: { accentColor: "#1F4E9C", darkColor: "#1E2A3A", logoPath: "" },
   };
 }
 
@@ -57,7 +54,8 @@ export function demoSettings(): Settings {
     signatoryName: "A. Demo", signatoryTitle: "Proprietor",
   };
   s.bank = { accountName: "Northwind Builders", accountNumber: "000123456789", ifsc: "DEMO0001234", bankName: "Demo Bank", branch: "Indiranagar", upiId: "northwind@demo" };
-  s.appearance = { accentColor: "#1F4E9C", darkColor: "#1E2A3A" };
+  s.gst = { ...s.gst, codeLabel: "SAC", defaultCode: "9954" };
+  s.appearance = { accentColor: "#1F4E9C", darkColor: "#1E2A3A", logoPath: "" };
   return s;
 }
 
@@ -131,7 +129,9 @@ export function validateSection<K extends SectionKey>(section: K, raw: unknown, 
   }
   if (section === "appearance") {
     const hex = (x: unknown, d: string) => (/^#[0-9a-fA-F]{6}$/.test(String(x)) ? String(x) : d);
-    return { accentColor: hex(v.accentColor, base.appearance.accentColor), darkColor: hex(v.darkColor, base.appearance.darkColor) } as Settings[K];
+    const logo = String(v.logoPath ?? "");
+    if (logo && !/^[0-9a-f-]{36}\/brand\/[\w.-]+$|^demo-/.test(logo)) throw new Error("Invalid logo file.");
+    return { accentColor: hex(v.accentColor, base.appearance.accentColor), darkColor: hex(v.darkColor, base.appearance.darkColor), logoPath: logo } as Settings[K];
   }
   throw new Error("Unknown settings section.");
 }

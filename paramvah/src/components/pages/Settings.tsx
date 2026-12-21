@@ -9,14 +9,17 @@ import { useStore } from "../StoreProvider";
 import { Button, Field, Skeleton, Toggle, useAction } from "../ui/controls";
 import { LetterheadTab } from "./LetterheadTab";
 import { LayoutEditor } from "../layout/LayoutEditor";
+import { TeamTab } from "./TeamTab";
+import { WorkspaceTab } from "./WorkspaceTab";
 
 const TABS: [string, string, number?][] = [
   ["business", "Business"], ["bank", "Bank"], ["gst", "GST"], ["numbering", "Numbering"], ["terms", "Terms"],
   ["appearance", "Appearance"], ["letterhead", "Letterhead"], ["layout-quotation", "Quotation layout"], ["layout-invoice", "Invoice layout"],
+  ["workspace", "Workspace & logo"], ["team", "Team"],
 ];
 
 export function SettingsPage() {
-  const { settings } = useStore();
+  const { settings, allowed } = useStore();
   const [tab, setTab] = useState("business");
   const layoutDirty = useRef(false);
   const onDirtyChange = useCallback((d: boolean) => { layoutDirty.current = d; }, []);
@@ -41,7 +44,7 @@ export function SettingsPage() {
     <>
       <PageHeader title="Settings" />
       <PageBody wide={tab.startsWith("layout")}>
-        <div role="tablist" className="mb-4.5 flex gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]">
+        <div role="tablist" hidden={!allowed("settings")} className="mb-4.5 flex gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]">
           {TABS.map(([id, label, phase]) => (
             <button key={id} role="tab" aria-selected={tab === id} onClick={() => pick(id)}
               className={`-mb-px border-b-2 px-3.5 py-2.5 font-semibold whitespace-nowrap ${tab === id ? "border-accent text-ink" : "border-transparent text-muted hover:text-ink"}`}>
@@ -49,7 +52,10 @@ export function SettingsPage() {
             </button>
           ))}
         </div>
-        {!settings ? (
+        {!allowed("settings") ? (
+          <div className="card text-[14px]"><h2 className="mb-1 text-[15px] font-semibold">Settings are managed by your owner or admin</h2>
+            <p className="text-muted">Your role in this workspace lets you use documents but not change business details, layouts, numbering or the team. Ask the workspace owner if something needs changing.</p></div>
+        ) : !settings ? (
           <div className="card space-y-3"><Skeleton className="w-48" /><Skeleton /><Skeleton /><Skeleton className="w-1/2" /></div>
         ) : tab === "business" ? <BusinessForm s={settings} />
           : tab === "bank" ? <BankForm s={settings} />
@@ -58,6 +64,8 @@ export function SettingsPage() {
           : tab === "terms" ? <TermsForm s={settings} />
           : tab === "appearance" ? <AppearanceForm s={settings} />
           : tab === "letterhead" ? <LetterheadTab />
+          : tab === "workspace" ? <WorkspaceTab />
+          : tab === "team" ? <TeamTab />
           : <LayoutEditor key={tab} docType={tab === "layout-quotation" ? "quotation" : "invoice"} onDirtyChange={onDirtyChange} />}
       </PageBody>
     </>
@@ -152,7 +160,7 @@ function GstForm({ s }: { s: SettingsT }) {
         <select id={id} className="input" value={f.v.defaultRate} onChange={(e) => f.set("defaultRate", Number(e.target.value))}>
           {parsed.map((r) => <option key={r} value={r}>{r}%</option>)}
         </select>)}</Field>
-      <Field label="Default HSN/SAC code" help="9954 = construction services">{(id) => <T id={id} value={f.v.defaultCode} onChange={(x) => f.set("defaultCode", x)} inputMode="numeric" />}</Field>
+      <Field label="Default HSN/SAC code" help="Pre-filled on new items, e.g. 9954 for construction services">{(id) => <T id={id} value={f.v.defaultCode} onChange={(x) => f.set("defaultCode", x)} inputMode="numeric" />}</Field>
       <Toggle checked={f.v.roundOff} onChange={(x) => f.set("roundOff", x)} label="Round the grand total to the nearest rupee" />
     </FormCard>
   );

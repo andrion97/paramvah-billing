@@ -5,12 +5,12 @@ import type { Settings } from "../settings";
 import type { RenderModel } from "./model";
 
 const WORKS: [string, string, number, number][] = [
-  ["Site clearance and setting out", "LS", 1, 15000], ["Earthwork excavation for foundation", "cum", 85, 420],
-  ["PCC 1:4:8 bed below footings", "cum", 12.5, 5200], ["RCC M20 for footings incl. shuttering", "cum", 18, 7850],
-  ["Steel reinforcement Fe500D, cut, bent and placed", "kg", 2450, 78], ["Size stone masonry in CM 1:6", "cum", 22, 4600],
-  ["Plinth beam RCC M20", "cum", 6.4, 8200], ["Anti-termite treatment", "sqm", 160, 55],
-  ["Solid block masonry 200 mm in CM 1:6", "sqm", 210, 980], ["Internal plastering 12 mm CM 1:4", "sqm", 520, 310],
-  ["Vitrified floor tiles 600 × 600 incl. bedding", "sqm", 140, 1150], ["Waterproofing of terrace slab", "sqm", 95, 640],
+  ["Site survey and measurement", "Nos", 1, 15000], ["Supply of materials as per approved list", "Lot", 1, 35700],
+  ["Installation and fixing charges", "Nos", 12, 5200], ["Skilled labour", "Hrs", 48, 650],
+  ["Transport and handling", "Trip", 3, 2500], ["Testing and commissioning", "Nos", 1, 8500],
+  ["Annual maintenance (first year)", "Year", 1, 24000], ["Spare parts kit", "Set", 2, 4600],
+  ["Design and drawings", "Nos", 1, 18000], ["Site supervision", "Days", 10, 2200],
+  ["Consumables", "Lot", 1, 3150], ["Training for your staff", "Hrs", 4, 1500],
 ];
 
 /** A realistic sample tax invoice used to test letterheads, margins and page breaks. */
@@ -22,7 +22,7 @@ export function sampleModel(s: Settings, n: number): RenderModel {
     const amt = round2(w[2] * w[3]);
     sub += amt;
     const block = i >= WORKS.length ? ` (Block ${Math.floor(i / WORKS.length) + 1})` : "";
-    rows.push([String(i + 1), w[0] + block, s.gst.defaultCode || "9954", String(w[2]), w[1], formatINR(w[3], false), formatINR(amt, false)]);
+    rows.push([String(i + 1), w[0] + block, s.gst.defaultCode || "", String(w[2]), w[1], formatINR(w[3], false), formatINR(amt, false)]);
   }
   sub = round2(sub);
   const rate = s.gst.defaultRate || 18;
@@ -50,7 +50,7 @@ export function sampleModel(s: Settings, n: number): RenderModel {
     ],
     table: {
       columns: [
-        { label: "#", width: 5, align: "center" }, { label: "Description of work", width: 37, align: "left" },
+        { label: "#", width: 5, align: "center" }, { label: "Description", width: 37, align: "left" },
         { label: s.gst.codeLabel || "SAC", width: 9, align: "center" }, { label: "Qty", width: 9, align: "right" },
         { label: "Unit", width: 8, align: "center" }, { label: "Rate (₹)", width: 14, align: "right" },
         { label: "Amount (₹)", width: 18, align: "right" },
@@ -60,16 +60,17 @@ export function sampleModel(s: Settings, n: number): RenderModel {
     totals,
     amountWords: amountInWords(grand),
     sections: [
-      {
+      ...(bank.accountNumber ? [{
         title: "Bank details",
         text: [
-          `Account name: ${bank.accountName || "—"}`, `Account no.: ${bank.accountNumber || "—"}`,
+          `Account name: ${bank.accountName || b.legalName}`, `Account no.: ${bank.accountNumber}`,
           `IFSC: ${bank.ifsc || "—"}   Bank: ${bank.bankName || "—"}${bank.branch ? ", " + bank.branch : ""}`,
           bank.upiId ? `UPI: ${bank.upiId}` : "",
         ].filter(Boolean).join("\n"),
-      },
+      }] : []),
+
       { title: "Terms & conditions", text: s.terms.invoice },
     ],
-    signature: { forLine: `For ${b.legalName}`, name: b.signatoryName, title: b.signatoryTitle },
+    signature: { forLine: `For ${b.legalName || b.tradeName}`, name: b.signatoryName, title: b.signatoryTitle },
   };
 }

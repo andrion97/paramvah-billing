@@ -45,7 +45,7 @@ export function LetterheadTab() {
           <div className="overflow-hidden rounded-lg border border-line">
             {list.map((l) => (
               <div key={l.id} className={`flex items-center gap-3 border-t border-line px-3.5 py-3 first:border-t-0 ${l.id === sel?.id ? "bg-accent-soft/50" : "bg-white"}`}>
-                <div className="min-w-0 flex-1"><b>{l.label}</b> <span className="text-[12.5px] text-muted">· v{l.version} · {l.sourceType === "pdf" ? "PDF" : "images"} · {dmy(l.createdAt)}</span></div>
+                <div className="min-w-0 flex-1"><b>{l.label}</b> <span className="text-[12.5px] text-muted">· v{l.version} · {l.sourceType === "pdf" ? "PDF" : l.sourceType === "builder" ? "made from logo" : "images"} · {dmy(l.createdAt)}</span></div>
                 {l.isActive ? <Pill tone="ok">In use</Pill> : null}
                 <Button size="sm" variant={l.id === sel?.id ? "default" : "ghost"} onClick={() => { setSelId(l.id); window.scrollTo({ top: 0, behavior: "smooth" }); }}>{l.id === sel?.id ? "Editing" : "Open"}</Button>
               </div>

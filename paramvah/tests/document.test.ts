@@ -1,10 +1,11 @@
+import { testSettings } from "./fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildRenderModel, computeDocument, newDraft, parseNum, validateForIssue, type DocDraft } from "../src/lib/document";
 import { calcOrder, defaultLayout, dependentsOf, evalFormula, formulaText, type Layout } from "../src/lib/layout";
 import { defaultSettings } from "../src/lib/settings";
 
-const S = defaultSettings();
+const S = testSettings();
 function draftWith(rows: [string, string, string, string][], pos = "29", docType: "quotation" | "invoice" = "invoice"): { d: DocDraft; L: Layout } {
   const L = defaultLayout(docType);
   const d = newDraft(docType, S, L);

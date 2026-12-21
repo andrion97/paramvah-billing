@@ -1,4 +1,5 @@
 // Run with: npm test
+import { testSettings } from "./fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { amountInWords, formatINR, round2 } from "../src/lib/money";
@@ -62,7 +63,7 @@ test("GSTIN check digit, IFSC, tax mode", () => {
 });
 
 test("settings validation", () => {
-  const d = defaultSettings();
+  const d = testSettings();
   assert.equal(validateSection("business", d.business).stateCode, "29");
   assert.equal(validateSection("business", demoSettings().business).legalName, "Northwind Builders");
   assert.throws(() => validateSection("business", { ...d.business, gstin: "29AWZPN6230E1Z9" }), /GSTIN/);
@@ -71,7 +72,8 @@ test("settings validation", () => {
   assert.deepEqual(g.rates, [0, 5, 18]);
   assert.throws(() => validateSection("gst", { rates: [5], defaultRate: 18 }), /default rate/);
   assert.throws(() => validateSection("numbering", { quotation: { prefix: "X", pattern: "{PREFIX}/{FY}/{SEQ}" }, invoice: { prefix: "X", pattern: "{PREFIX}/{FY}/{SEQ}" } }), /different/);
-  assert.equal(mergeSettings({ gst: { defaultRate: 5 } }).gst.defaultCode, "9954");
+  assert.equal(mergeSettings({ gst: { defaultRate: 5 } }).gst.codeLabel, "HSN/SAC");
+  assert.equal(mergeSettings({ gst: { defaultRate: 5 } }).gst.defaultRate, 5);
 });
 
 test("margins leave room for content", () => {

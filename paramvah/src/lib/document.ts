@@ -223,7 +223,7 @@ export function buildRenderModel(opts: {
     if (!sec.visible) continue;
     if (sec.kind === "signature") {
       // placed where it sits in the section order
-      sections.push({ title: sec.title, text: "", signature: { forLine: `For ${s.business.legalName}`, name: s.business.signatoryName, title: s.business.signatoryTitle } });
+      sections.push({ title: sec.title, text: "", signature: { forLine: `For ${s.business.legalName || s.business.tradeName}`, name: s.business.signatoryName, title: s.business.signatoryTitle } });
     } else if (sec.kind === "bank") {
       const b = s.bank;
       if (!b.accountNumber) continue;

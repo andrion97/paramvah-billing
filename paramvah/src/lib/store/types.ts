@@ -6,12 +6,16 @@ import type { Margins, PageSize } from "../pdf/model";
 import type { SectionKey, Settings } from "../settings";
 
 export type Mode = "live" | "demo";
+export type Role = "owner" | "admin" | "accountant" | "sales";
+export type Workspace = { id: string; name: string; role: Role };
+export type Member = { userId: string; email: string; role: Role; joinedAt: string; isMe: boolean };
+export type Invite = { id: string; email: string; role: Role; createdAt: string; expiresAt: string; status: "pending" | "accepted" | "revoked" | "expired" };
 
 export type Letterhead = {
   id: string;
   version: number;
   label: string;
-  sourceType: "pdf" | "images";
+  sourceType: "pdf" | "images" | "builder";
   filePath: string;
   page: PageSize;
   margins: Margins;
@@ -44,7 +48,7 @@ export interface Store {
   nextNumber(docType: DocType, isoDate: string): Promise<NextNumber>;
   setNextNumber(docType: DocType, next: number, isoDate: string): Promise<NextNumber>;
   listLetterheads(): Promise<Letterhead[]>;
-  addLetterhead(input: { label: string; sourceType: "pdf" | "images"; pdf: Uint8Array; page: PageSize; margins: Margins; makeActive: boolean }): Promise<Letterhead>;
+  addLetterhead(input: { label: string; sourceType: "pdf" | "images" | "builder"; pdf: Uint8Array; page: PageSize; margins: Margins; makeActive: boolean }): Promise<Letterhead>;
   updateLetterheadMargins(id: string, margins: Margins): Promise<Letterhead>;
   activateLetterhead(id: string): Promise<void>;
   letterheadBytes(lh: Letterhead): Promise<Uint8Array>;
@@ -79,6 +83,20 @@ export interface Store {
   deletePayment(paymentId: string): Promise<DocRecord>;
   cancelDocument(docId: string, reason: string): Promise<DocRecord>;
   setQuotationStatus(docId: string, status: "issued" | "sent" | "accepted" | "rejected"): Promise<DocRecord>;
+
+  // Foundation: workspace, team and brand
+  workspace: Workspace;
+  renameWorkspace(name: string): Promise<void>;
+  listMembers(): Promise<Member[]>;
+  listInvites(): Promise<Invite[]>;
+  /** Returns the invite link to share (shown once). */
+  createInvite(email: string, role: Exclude<Role, "owner">): Promise<string>;
+  revokeInvite(id: string): Promise<void>;
+  changeRole(userId: string, role: Exclude<Role, "owner">): Promise<void>;
+  removeMember(userId: string): Promise<void>;
+  /** Stores a PNG logo; returns its path (save it in Settings → appearance.logoPath). */
+  uploadLogo(png: Uint8Array): Promise<string>;
+  fileBytes(path: string): Promise<Uint8Array>;
   signOut(): Promise<void>;
   /** Demo only: wipe local data. */
   reset?(): Promise<void>;

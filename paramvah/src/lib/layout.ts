@@ -44,7 +44,7 @@ export type Layout = {
 export function defaultLayout(docType: DocType): Layout {
   const columns: Column[] = [
     { id: "sno", label: "#", type: "serial", width: 5, align: "center", role: "serial" },
-    { id: "description", label: docType === "quotation" ? "Description of work" : "Description", type: "text", width: 35, align: "left", role: "description" },
+    { id: "description", label: "Description", type: "text", width: 35, align: "left", role: "description" },
     { id: "hsn", label: "HSN/SAC", type: "text", width: 9, align: "center", role: "hsn" },
     { id: "qty", label: "Qty", type: "number", width: 8, align: "right", role: "qty" },
     { id: "unit", label: "Unit", type: "text", width: 7, align: "center", role: "unit" },

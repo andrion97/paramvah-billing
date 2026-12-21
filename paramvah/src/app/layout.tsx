@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
+import { APP_NAME } from "@/lib/brand";
 
 const inter = localFont({
   variable: "--font-inter",
@@ -13,7 +14,7 @@ const inter = localFont({
 });
 
 export const metadata: Metadata = {
-  title: { default: "Paramvah Billing", template: "%s · Paramvah Billing" },
+  title: { default: APP_NAME, template: `%s · ${APP_NAME}` },
   description: "GST quotations and invoices on your own letterhead — built with Next.js and Supabase.",
 };
 

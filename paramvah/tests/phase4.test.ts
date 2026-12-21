@@ -1,10 +1,11 @@
+import { testSettings } from "./fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildRenderModel, computeDocument, draftFromDocument, gstApplies, newDraft, type DocSnapshot } from "../src/lib/document";
 import { defaultLayout } from "../src/lib/layout";
 import { defaultSettings } from "../src/lib/settings";
 
-const S = defaultSettings();
+const S = testSettings();
 function quote(withGst: boolean) {
   const L = defaultLayout("quotation");
   const d = newDraft("quotation", S, L);

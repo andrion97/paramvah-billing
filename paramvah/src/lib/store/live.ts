@@ -6,7 +6,7 @@ import { defaultLayout, validateLayout, type Layout } from "../layout";
 import { validateCustomer, validateItem, type Customer, type Item } from "../records";
 import { mergeSettings, SECTIONS, validateSection, type SectionKey } from "../settings";
 import { getSupabase } from "../supabase/client";
-import { validateMargins, type Checklist, type DocRecord, type DraftRecord, type Letterhead, type Payment, type Store } from "./types";
+import { validateMargins, type Checklist, type DocRecord, type DraftRecord, type Invite, type Letterhead, type Member, type Payment, type Role, type Store, type Workspace } from "./types";
 
 /** Live store: your Supabase project. Row Level Security limits every query to your own rows. */
 
@@ -55,18 +55,13 @@ function friendly(e: { message?: string; code?: string } | null, fallback: strin
   return new Error(fallback);
 }
 
-async function uid(): Promise<string> {
-  const { data, error } = await getSupabase().auth.getUser();
-  if (error || !data.user) throw new Error("Your session has expired. Please sign in again.");
-  return data.user.id;
+async function audit(org: string, action: string, entity = "", entityId = "", details: Record<string, unknown> = {}) {
+  await getSupabase().from("audit_log").insert({ org_id: org, action, entity, entity_id: entityId, details });
 }
 
-async function audit(action: string, entity = "", entityId = "", details: Record<string, unknown> = {}) {
-  await getSupabase().from("audit_log").insert({ action, entity, entity_id: entityId, details });
-}
-
-export function createLiveStore(): Store {
+export function createLiveStore(ws: Workspace): Store {
   const sb = () => getSupabase();
+  const org = ws.id;
 
   const store: Store = {
     mode: "live",
@@ -76,7 +71,7 @@ export function createLiveStore(): Store {
       return data.user?.email ?? "";
     },
     async getSettings() {
-      const { data, error } = await sb().from("settings").select("section, value");
+      const { data, error } = await sb().from("settings").select("section, value").eq("org_id", org);
       if (error) throw friendly(error, "Could not load settings.");
       const stored: Record<string, unknown> = {};
       (data ?? []).forEach((r: { section: string; value: unknown }) => (stored[r.section] = r.value));
@@ -85,16 +80,15 @@ export function createLiveStore(): Store {
     async saveSettings<K extends SectionKey>(section: K, value: unknown) {
       if (!SECTIONS.includes(section)) throw new Error("Unknown settings section.");
       const clean = validateSection(section, value);
-      const owner_id = await uid();
-      const { error } = await sb().from("settings").upsert({ owner_id, section, value: clean }, { onConflict: "owner_id,section" });
+      const { error } = await sb().from("settings").upsert({ org_id: org, section, value: clean }, { onConflict: "org_id,section" });
       if (error) throw friendly(error, "Could not save settings.");
-      await audit("settings.save", "settings", section);
+      await audit(org, "settings.save", "settings", section);
       return store.getSettings();
     },
     async nextNumber(docType: DocType, isoDate: string) {
       const fy = fyOf(isoDate || todayIso());
       const [{ data, error }, settings] = await Promise.all([
-        sb().rpc("next_number", { p_doc_type: docType, p_fy: fy.short }),
+        sb().rpc("next_number", { p_org: org, p_doc_type: docType, p_fy: fy.short }),
         store.getSettings(),
       ]);
       if (error) throw friendly(error, "Could not read the next number.");
@@ -103,35 +97,34 @@ export function createLiveStore(): Store {
     },
     async setNextNumber(docType: DocType, next: number, isoDate: string) {
       const fy = fyOf(isoDate || todayIso());
-      const { error } = await sb().rpc("set_next_number", { p_doc_type: docType, p_fy: fy.short, p_next: next });
+      const { error } = await sb().rpc("set_next_number", { p_org: org, p_doc_type: docType, p_fy: fy.short, p_next: next });
       if (error) throw friendly(error, "Could not set the number.");
       return store.nextNumber(docType, isoDate);
     },
     async listLetterheads() {
-      const { data, error } = await sb().from("letterheads").select("*").order("version", { ascending: false });
+      const { data, error } = await sb().from("letterheads").select("*").eq("org_id", org).order("version", { ascending: false });
       if (error) throw friendly(error, "Could not load letterheads.");
       return (data as LhRow[]).map(toLh);
     },
     async addLetterhead(input) {
-      const owner = await uid();
       const margins = validateMargins(input.margins, input.page);
-      const { data: maxRow } = await sb().from("letterheads").select("version").order("version", { ascending: false }).limit(1);
+      const { data: maxRow } = await sb().from("letterheads").select("version").eq("org_id", org).order("version", { ascending: false }).limit(1);
       const version = ((maxRow?.[0]?.version as number | undefined) ?? 0) + 1;
-      const path = `${owner}/letterheads/v${version}-${crypto.randomUUID()}.pdf`;
+      const path = `${org}/letterheads/v${version}-${crypto.randomUUID()}.pdf`;
       // 1) upload the file  2) only then write the record. A failed upload leaves no record behind.
       const up = await sb().storage.from("files").upload(path, new Blob([input.pdf as BlobPart], { type: "application/pdf" }), {
         contentType: "application/pdf", upsert: false,
       });
       if (up.error) throw friendly(up.error, "Upload failed. Nothing was saved.");
       const { data, error } = await sb().from("letterheads").insert({
-        version, label: input.label || `Letterhead v${version}`, source_type: input.sourceType, file_path: path,
+        org_id: org, version, label: input.label || `Letterhead v${version}`, source_type: input.sourceType, file_path: path,
         page: input.page, margins, is_active: false,
       }).select("*").single();
       if (error) throw friendly(error, "Could not save the letterhead. Nothing was saved.");
       const lh = toLh(data as LhRow);
-      const { count } = await sb().from("letterheads").select("id", { count: "exact", head: true }).eq("is_active", true);
+      const { count } = await sb().from("letterheads").select("id", { count: "exact", head: true }).eq("org_id", org).eq("is_active", true);
       if (input.makeActive || !count) { await store.activateLetterhead(lh.id); lh.isActive = true; }
-      await audit("letterhead.add", "letterheads", lh.id, { version });
+      await audit(org, "letterhead.add", "letterheads", lh.id, { version });
       return lh;
     },
     async updateLetterheadMargins(id, margins) {
@@ -140,7 +133,7 @@ export function createLiveStore(): Store {
       const clean = validateMargins(margins, (cur as LhRow).page);
       const { data, error } = await sb().from("letterheads").update({ margins: clean }).eq("id", id).select("*").single();
       if (error) throw friendly(error, "Could not save margins.");
-      await audit("letterhead.margins", "letterheads", id, clean);
+      await audit(org, "letterhead.margins", "letterheads", id, clean);
       return toLh(data as LhRow);
     },
     async activateLetterhead(id) {
@@ -152,12 +145,12 @@ export function createLiveStore(): Store {
       if (error || !data) throw friendly(error, "Could not download the letterhead file.");
       return new Uint8Array(await data.arrayBuffer());
     },
-    async logEvent(action, details = {}) { await audit(action, "", "", details); },
+    async logEvent(action, details = {}) { await audit(org, action, "", "", details); },
     async checklist(): Promise<Checklist> {
       const [s, lh, t] = await Promise.all([
         store.getSettings(),
-        sb().from("letterheads").select("id", { count: "exact", head: true }).eq("is_active", true),
-        sb().from("audit_log").select("id", { count: "exact", head: true }).eq("action", "letterhead.tested"),
+        sb().from("letterheads").select("id", { count: "exact", head: true }).eq("org_id", org).eq("is_active", true),
+        sb().from("audit_log").select("id", { count: "exact", head: true }).eq("org_id", org).eq("action", "letterhead.tested"),
       ]);
       return {
         business: !!(s.business.legalName && s.business.gstin),
@@ -168,9 +161,61 @@ export function createLiveStore(): Store {
     },
     async signOut() { await sb().auth.signOut(); },
 
+    // ---- workspace & team ----
+    workspace: ws,
+    async renameWorkspace(name) {
+      const n = name.trim();
+      if (!n) throw new Error("Enter a name.");
+      const { error } = await sb().from("organizations").update({ name: n.slice(0, 120) }).eq("id", org);
+      if (error) throw friendly(error, "Could not rename the workspace.");
+    },
+    async listMembers() {
+      const { data, error } = await sb().rpc("workspace_members", { p_org: org });
+      if (error) throw friendly(error, "Could not load the team.");
+      return (data as { user_id: string; email: string; role: Role; joined_at: string; is_me: boolean }[])
+        .map((r): Member => ({ userId: r.user_id, email: r.email, role: r.role, joinedAt: r.joined_at, isMe: r.is_me }));
+    },
+    async listInvites() {
+      const { data, error } = await sb().from("invites").select("id, email, role, created_at, expires_at, accepted_at, revoked_at").eq("org_id", org).order("created_at", { ascending: false }).limit(50);
+      if (error) throw friendly(error, "Could not load invites.");
+      const now = Date.now();
+      return (data as { id: string; email: string; role: Role; created_at: string; expires_at: string; accepted_at: string | null; revoked_at: string | null }[]).map((r): Invite => ({
+        id: r.id, email: r.email, role: r.role, createdAt: r.created_at, expiresAt: r.expires_at,
+        status: r.accepted_at ? "accepted" : r.revoked_at ? "revoked" : Date.parse(r.expires_at) < now ? "expired" : "pending",
+      }));
+    },
+    async createInvite(email, role) {
+      const { data, error } = await sb().rpc("create_invite", { p_org: org, p_email: email, p_role: role });
+      if (error) throw friendly(error, "Could not create the invite.");
+      return `${window.location.origin}/invite/${data as string}`;
+    },
+    async revokeInvite(id) {
+      const { error } = await sb().rpc("revoke_invite", { p_invite: id });
+      if (error) throw friendly(error, "Could not cancel the invite.");
+    },
+    async changeRole(userId, role) {
+      const { error } = await sb().rpc("change_member_role", { p_org: org, p_user: userId, p_role: role });
+      if (error) throw friendly(error, "Could not change the role.");
+    },
+    async removeMember(userId) {
+      const { error } = await sb().rpc("remove_member", { p_org: org, p_user: userId });
+      if (error) throw friendly(error, "Could not remove this person.");
+    },
+    async uploadLogo(png) {
+      const path = `${org}/brand/logo-${Date.now()}.png`;
+      const up = await sb().storage.from("files").upload(path, new Blob([png as BlobPart], { type: "image/png" }), { contentType: "image/png", upsert: false });
+      if (up.error) throw friendly(up.error, "Could not upload the logo.");
+      return path;
+    },
+    async fileBytes(path) {
+      const { data, error } = await sb().storage.from("files").download(path);
+      if (error || !data) throw friendly(error, "Could not load the file.");
+      return new Uint8Array(await data.arrayBuffer());
+    },
+
     // ---- customers & items ----
     async listCustomers(includeArchived = false) {
-      let q = sb().from("customers").select("*").order("name");
+      let q = sb().from("customers").select("*").eq("org_id", org).order("name");
       if (!includeArchived) q = q.eq("archived", false);
       const { data, error } = await q;
       if (error) throw friendly(error, "Could not load customers.");
@@ -180,7 +225,7 @@ export function createLiveStore(): Store {
       const clean = validateCustomer(c);
       const q = c.id
         ? sb().from("customers").update(fromCustomer(clean)).eq("id", c.id).select("*").single()
-        : sb().from("customers").insert(fromCustomer(clean)).select("*").single();
+        : sb().from("customers").insert({ ...fromCustomer(clean), org_id: org }).select("*").single();
       const { data, error } = await q;
       if (error) throw friendly(error, "Could not save the customer.");
       return toCustomer(data as CustRow);
@@ -190,7 +235,7 @@ export function createLiveStore(): Store {
       if (error) throw friendly(error, "Could not update the customer.");
     },
     async listItems(includeArchived = false) {
-      let q = sb().from("items").select("*").order("name");
+      let q = sb().from("items").select("*").eq("org_id", org).order("name");
       if (!includeArchived) q = q.eq("archived", false);
       const { data, error } = await q;
       if (error) throw friendly(error, "Could not load items.");
@@ -200,7 +245,7 @@ export function createLiveStore(): Store {
       const settings = await store.getSettings();
       const v = validateItem(it, settings.gst.rates);
       const row = { name: v.name, description: v.description, hsn_sac: v.hsnSac, unit: v.unit, rate: v.rate, gst_rate: v.gstRate };
-      const q = it.id ? sb().from("items").update(row).eq("id", it.id).select("*").single() : sb().from("items").insert(row).select("*").single();
+      const q = it.id ? sb().from("items").update(row).eq("id", it.id).select("*").single() : sb().from("items").insert({ ...row, org_id: org }).select("*").single();
       const { data, error } = await q;
       if (error) throw friendly(error, "Could not save the item.");
       return toItem(data as ItemRow);
@@ -212,19 +257,19 @@ export function createLiveStore(): Store {
 
     // ---- layouts & drafts ----
     async getLayout(docType) {
-      const { data, error } = await sb().from("layouts").select("data, version").eq("doc_type", docType).eq("is_active", true).maybeSingle();
+      const { data, error } = await sb().from("layouts").select("data, version").eq("org_id", org).eq("doc_type", docType).eq("is_active", true).maybeSingle();
       if (error) throw friendly(error, "Could not load the layout.");
       return data ? ({ ...(data.data as Layout), version: data.version as number }) : defaultLayout(docType);
     },
     async saveLayout(docType, layout) {
       const errs = validateLayout(layout);
       if (errs.length) throw new Error(errs.join(" "));
-      const { data, error } = await sb().rpc("save_layout", { p_doc_type: docType, p_data: layout });
+      const { data, error } = await sb().rpc("save_layout", { p_org: org, p_doc_type: docType, p_data: layout });
       if (error) throw friendly(error, "Could not save the layout. Nothing was changed.");
       return { ...layout, version: Number(data) };
     },
     async listDrafts() {
-      const { data, error } = await sb().from("drafts").select("*").order("updated_at", { ascending: false });
+      const { data, error } = await sb().from("drafts").select("*").eq("org_id", org).order("updated_at", { ascending: false });
       if (error) throw friendly(error, "Could not load drafts.");
       return (data as { id: string; doc_type: DraftRecord["docType"]; data: DocDraft; updated_at: string }[])
         .map((r) => ({ id: r.id, docType: r.doc_type, data: { ...r.data, draftId: r.id }, updatedAt: r.updated_at }));
@@ -241,7 +286,7 @@ export function createLiveStore(): Store {
         if (error) throw friendly(error, "Could not save the draft.");
         if (data?.length) return d.draftId;
       }
-      const { data, error } = await sb().from("drafts").insert({ doc_type: d.docType, data: { ...d, draftId: null } }).select("id").single();
+      const { data, error } = await sb().from("drafts").insert({ org_id: org, doc_type: d.docType, data: { ...d, draftId: null } }).select("id").single();
       if (error) throw friendly(error, "Could not save the draft.");
       return data.id as string;
     },
@@ -255,6 +300,7 @@ export function createLiveStore(): Store {
       const settings = await store.getSettings();
       const d = snap.draft;
       const { data, error } = await sb().rpc("issue_document", {
+        p_org: org,
         p_doc_type: d.docType, p_doc_date: d.date, p_series: settings.numbering[d.docType],
         p_customer_id: d.customerId, p_customer_name: d.billTo.name, p_subtotal: snap.computed.subtotal,
         p_tax_total: snap.computed.taxTotal, p_grand_total: snap.computed.grandTotal,
@@ -267,9 +313,8 @@ export function createLiveStore(): Store {
       return store.getDocument(issued.id);
     },
     async attachPdf(doc, pdf) {
-      const owner = await uid();
       const safe = doc.docNo.replace(/[^A-Za-z0-9-]+/g, "-");
-      const path = `${owner}/documents/${doc.fy}/${doc.docType}s/${safe}-${doc.id.slice(0, 8)}.pdf`;
+      const path = `${org}/documents/${doc.fy}/${doc.docType}s/${safe}-${doc.id.slice(0, 8)}.pdf`;
       const up = await sb().storage.from("files").upload(path, new Blob([pdf as BlobPart], { type: "application/pdf" }), { contentType: "application/pdf", upsert: false });
       if (up.error && !/exists/i.test(up.error.message)) throw friendly(up.error, "The document is saved, but uploading its PDF failed. Use “Make PDF” to try again.");
       const { error } = await sb().rpc("attach_document_pdf", { p_id: doc.id, p_path: path });
@@ -277,7 +322,7 @@ export function createLiveStore(): Store {
       return { ...doc, pdfPath: path };
     },
     async listDocuments(opts = {}) {
-      let q = sb().from("documents").select(DOC_COLS).order("created_at", { ascending: false }).limit(opts.limit ?? 1000);
+      let q = sb().from("documents").select(DOC_COLS).eq("org_id", org).order("created_at", { ascending: false }).limit(opts.limit ?? 1000);
       if (opts.docType) q = q.eq("doc_type", opts.docType);
       const { data, error } = await q;
       if (error) throw friendly(error, "Could not load documents.");
@@ -289,7 +334,7 @@ export function createLiveStore(): Store {
       return toDoc(data as DocRow);
     },
     async listPayments(docId) {
-      let q = sb().from("payments").select("*").order("pay_date", { ascending: false }).order("created_at", { ascending: false });
+      let q = sb().from("payments").select("*").eq("org_id", org).order("pay_date", { ascending: false }).order("created_at", { ascending: false });
       if (docId) q = q.eq("document_id", docId);
       const { data, error } = await q;
       if (error) throw friendly(error, "Could not load payments.");

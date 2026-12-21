@@ -2,16 +2,20 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 /**
- * Protects /app/*: you must be signed in to Supabase, and (if OWNER_EMAIL is set)
- * be the owner. /demo and the landing page stay public.
+ * Pages that need a signed-in user: /app/* and /onboarding.
+ * Workspace membership and roles are checked by the database (Row Level Security), not here.
+ * /demo, /login, /signup, /invite/* and the landing page stay public.
  */
 export async function proxy(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   const toLogin = (reason?: string) => {
     const u = request.nextUrl.clone();
+    const next = request.nextUrl.pathname + request.nextUrl.search;
     u.pathname = "/login";
-    u.search = reason ? `?reason=${reason}` : "";
+    u.search = "";
+    if (reason) u.searchParams.set("reason", reason);
+    u.searchParams.set("next", next);
     return NextResponse.redirect(u);
   };
   if (!url || !key) return toLogin("not-configured");
@@ -32,16 +36,10 @@ export async function proxy(request: NextRequest) {
   });
 
   const { data } = await supabase.auth.getClaims();
-  const claims = data?.claims;
-  if (!claims) return toLogin();
-  const owner = process.env.OWNER_EMAIL?.trim().toLowerCase();
-  if (owner && String(claims.email ?? "").toLowerCase() !== owner) {
-    await supabase.auth.signOut();
-    return toLogin("not-owner");
-  }
+  if (!data?.claims) return toLogin();
   return response;
 }
 
 export const config = {
-  matcher: ["/app/:path*"],
+  matcher: ["/app/:path*", "/onboarding"],
 };

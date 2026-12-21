@@ -1,17 +1,18 @@
-# Paramvah Billing
+# Billing Studio
 
-GST quotations and invoices on your own letterhead. The app is built with **Next.js (TypeScript, Tailwind)**, hosted on **Vercel**, and stores its data in **Supabase**: Postgres, Auth and Storage. Everything runs on free plans.
+GST quotations and invoices on your own letterhead, for any small business in India. The app is built with **Next.js (TypeScript, Tailwind)**, hosted on **Vercel**, and stores its data in **Supabase**: Postgres, Auth and Storage.
 
-- **`/`** is a landing page for your portfolio.
-- **`/demo`** is the full app with a fictional business. Visitors' data stays in their own browser (localStorage and IndexedDB), and nothing is uploaded.
-- **`/app`** is your real app. Only the owner's account can sign in, and Postgres Row Level Security protects every row.
+- **`/`** is the landing page.
+- **`/signup`** lets anyone create an account and set up their own **workspace** (business details, GSTIN, logo). A letterhead is designed from the logo automatically.
+- **`/demo`** is the full app with a fictional business. Visitors' data stays in their own browser, and nothing is uploaded.
+- **`/app`** is the real app. Each workspace's data is kept apart by Postgres Row Level Security, and team roles decide who can do what.
 
-> **Status: Phase 4.**
-> - **Phase 1:** setup, sign-in, settings, letterhead and test PDFs.
-> - **Phase 2:** customers, items, new quotations and invoices with a live preview, drafts, issuing with numbers, saved PDFs, and a dashboard with recent documents.
-> - **Phase 3:** quotation and invoice layouts you can customise (columns, header fields, sections, title and labels) with a live preview. Saved as versions.
-> - **Phase 4:** History (search and filters), convert a quotation to an invoice, revise, cancel, payment tracking, a fuller dashboard, and a **With GST / Without GST** switch on every quotation and invoice.
-> - **Still to come:** email (Phase 5).
+> The product name "Billing Studio" is a placeholder. Set `NEXT_PUBLIC_APP_NAME` in Vercel to change it.
+
+> **Status: Foundation part 1** (on top of Phases 1–4).
+> - **Phases 1–4:** settings, letterhead, customers, items, quotations and invoices with live preview, numbering, PDFs, custom layouts, History, convert/revise/cancel, payments, dashboard, With/Without GST.
+> - **Foundation part 1:** sign-up and setup wizard, letterhead made from your logo, workspaces, team roles and invite links, a **Print** button everywhere you see a PDF.
+> - **Next:** part 2 (letterhead designs, UPI QR, credit notes, CSV import), part 3 (server PDFs, email/WhatsApp sharing, data export, admin console).
 
 ---
 
@@ -33,9 +34,13 @@ You need free accounts on **GitHub**, **Vercel** and **Supabase**. You can sign 
    - creates a private `files` storage bucket.
 
    It's safe to run again.
-4. Run [`supabase/migrations/0002_documents.sql`](supabase/migrations/0002_documents.sql) then [`0003_layouts.sql`](supabase/migrations/0003_layouts.sql), then [`0004_history_payments.sql`](supabase/migrations/0004_history_payments.sql), the same way and in that order.
-5. **Stop strangers signing up.** Go to **Authentication → Sign In / Providers**. Keep **Email** on, and turn **Allow new users to sign up** off. Save.
-6. **Create your login.** Go to **Authentication → Users → Add user → Create new user**. Enter your email (for example `Paramvahconstructions24@gmail.com`) and a strong password, tick **Auto Confirm User**, and click Create.
+4. Run [`supabase/migrations/0002_documents.sql`](supabase/migrations/0002_documents.sql), [`0003_layouts.sql`](supabase/migrations/0003_layouts.sql), [`0004_history_payments.sql`](supabase/migrations/0004_history_payments.sql) and [`0005_workspaces.sql`](supabase/migrations/0005_workspaces.sql), the same way and in that order.
+5. **Let people sign up.** Go to **Authentication → Sign In / Providers**. Keep **Email** on, turn **Allow new users to sign up** on, and keep **Confirm email** on. Save.
+6. **Tell Supabase your web address** (after step 3, once you know it). Go to **Authentication → URL Configuration**:
+   - **Site URL:** `https://<your-app>.vercel.app`
+   - **Redirect URLs:** add `https://<your-app>.vercel.app/**`
+
+   Without this, the links in sign-up and password-reset emails won't open your app.
 7. **Copy two values** from **Project Settings → API Keys** (or **Data API**):
    - the **Project URL**, which looks like `https://abcd1234.supabase.co`;
    - the **Publishable key**, which looks like `sb_publishable_…`. If your project only shows an *anon* key, use that instead.
@@ -57,16 +62,16 @@ You need free accounts on **GitHub**, **Vercel** and **Supabase**. You can sign 
 ### 3. Deploy on Vercel
 
 1. Go to <https://vercel.com/new> and **import** the `paramvah-billing` repository. Vercel detects Next.js automatically.
-2. Open **Environment Variables** and add these three:
+2. Open **Environment Variables** and add these:
 
    | Name | Value |
    |---|---|
    | `NEXT_PUBLIC_SUPABASE_URL` | your Project URL |
    | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | your Publishable (or anon) key |
-   | `OWNER_EMAIL` | the email of the user you created in step 1.6 |
+   | `NEXT_PUBLIC_APP_NAME` | optional: your product name (default "Billing Studio") |
 
 3. Click **Deploy**. After about a minute you get a link like `https://paramvah-billing.vercel.app`.
-4. Open it, click **Sign in**, and use the email and password from step 1.6.
+4. Do step 1.6 with this address. Then open the app, click **Create your workspace**, confirm your email and follow the setup wizard.
 
 Every push to GitHub redeploys the app automatically.
 
@@ -76,7 +81,7 @@ Install Node.js 20 or later, then run:
 
 ```bash
 npm install
-cp .env.example .env.local   # then fill in the three values
+cp .env.example .env.local   # then fill in the values
 npm run dev                  # http://localhost:3000
 npm test                     # unit tests (GST, numbering, rupees, dates)
 ```
@@ -90,6 +95,33 @@ npm test                     # unit tests (GST, numbering, rupees, dates)
 3. Select everything *inside* the folder (Ctrl+A or Cmd+A) and drag it onto the page. Use Chrome or Edge, which can drag folders.
 4. Type a commit message such as `Phase 3`, choose **Commit directly to the main branch**, then click **Commit changes**. Vercel redeploys by itself.
 5. If the phase has a new file in `supabase/migrations/`, open it in Notepad or TextEdit, copy all of it, then paste it into **Supabase → SQL Editor → New query** and click **Run**.
+
+## Foundation part 1: updating and what to test
+
+### Update (no terminal)
+
+1. Upload the changes-only zip to GitHub as usual (see above).
+2. In **Supabase → SQL Editor**, run [`supabase/migrations/0005_workspaces.sql`](supabase/migrations/0005_workspaces.sql). It's safe to run again.
+   - Your existing Paramvah data moves into its own workspace named after your business, with you as **Owner**. Nothing is deleted and document numbers don't change.
+3. In **Supabase → Authentication → Sign In / Providers**, turn **Allow new users to sign up** on (keep **Confirm email** on).
+4. In **Authentication → URL Configuration**, set the **Site URL** to your Vercel address and add `https://<your-app>.vercel.app/**` to **Redirect URLs**.
+5. In **Vercel → Settings → Environment Variables**, delete `OWNER_EMAIL` (no longer used). Optionally add `NEXT_PUBLIC_APP_NAME`. Then **Deployments → ⋯ → Redeploy** so the change takes effect.
+
+> Supabase's built-in email sender is limited to a few emails an hour and is meant for testing. Before opening sign-ups to the public, add your own SMTP in **Authentication → Emails → SMTP Settings** (we'll set this up together in part 3).
+
+### Test checklist
+
+- [ ] Sign in with your usual account. You land on your dashboard with all your old documents; the sidebar shows your logo area and **Paramvah Constructions · Owner**.
+- [ ] **Settings → Workspace & logo:** upload your logo; it appears in the sidebar. Click **Create letterhead** and look at it in **Settings → Letterhead** (your uploaded letterhead stays available; pick whichever you want as active).
+- [ ] **Print:** in History, the printer icon on a row, **Print** in document details, after saving a document, and on every PDF preview. On a phone the PDF opens in a new tab; use the browser's share/print menu.
+- [ ] **New account:** in a private window, open `/signup`, create an account with another email, confirm it from the email, and complete the 4-step setup (business, logo and colour, prefixes, sample invoice). Check you see **none** of Paramvah's data.
+- [ ] **Team:** in **Settings → Team**, invite that second email as **Sales**. Open the link in the private window and join. As Sales:
+  - you can make quotations, customers and items;
+  - **New Invoice**, payments, cancel, revise and Settings are hidden or blocked.
+- [ ] Change their role to **Accountant**: they can now make invoices and record payments, but still not change settings.
+- [ ] Remove them: they lose access straight away.
+- [ ] Workspace switcher (top of the sidebar): **Create another workspace** opens the wizard; switching shows each workspace's own data.
+- [ ] **Forgot password** on the sign-in page sends a reset link that works.
 
 ## Phase 4: what to test
 

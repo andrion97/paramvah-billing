@@ -1,38 +1,47 @@
 "use client";
-import { Loader2, Lock } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useState } from "react";
+import { AuthCard, FormError, FormOk, SubmitButton } from "@/components/auth/AuthCard";
+import { useQueryParam } from "@/components/auth/useQuery";
+import { safeNext } from "@/lib/safeNext";
 import { getSupabase } from "@/lib/supabase/client";
 import { supabaseConfigured } from "@/lib/supabase/env";
 
 const REASONS: Record<string, string> = {
   "not-configured": "This deployment isn't connected to Supabase yet. Add the environment variables in Vercel (see the setup guide).",
-  "not-owner": "That account isn't allowed to use this app.",
+  "link-expired": "That email link has expired or was already used. Please sign in again.",
 };
 
 export function LoginForm() {
   const router = useRouter();
+  const next = safeNext(useQueryParam("next"));
+  const reason = useQueryParam("reason");
+  const [mode, setMode] = useState<"password" | "link">("password");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Why we were sent here (set by the sign-in guard), read from the URL without extra renders.
-  const reason = useSyncExternalStore(() => () => {}, () => new URLSearchParams(window.location.search).get("reason") ?? "", () => "");
-  const msg = error ?? REASONS[reason] ?? null;
-
-  useEffect(() => {
-    if (reason === "not-owner" && supabaseConfigured) getSupabase().auth.signOut().catch(() => {});
-  }, [reason]);
+  const [ok, setOk] = useState<string | null>(null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setOk(null);
     try {
-      const { error } = await getSupabase().auth.signInWithPassword({ email: email.trim(), password });
-      if (error) throw new Error(/invalid/i.test(error.message) ? "Email or password is incorrect." : error.message);
-      router.replace("/app");
-      router.refresh();
+      const sb = getSupabase();
+      if (mode === "password") {
+        const { error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+        if (error) throw new Error(/invalid/i.test(error.message) ? "Email or password is incorrect." : /confirm/i.test(error.message) ? "Please confirm your email first — check your inbox for the link." : error.message);
+        router.replace(next);
+        router.refresh();
+      } else {
+        const { error } = await sb.auth.signInWithOtp({
+          email: email.trim(),
+          options: { shouldCreateUser: false, emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}` },
+        });
+        if (error) throw new Error(/rate|seconds/i.test(error.message) ? "Please wait a minute before asking for another link." : error.message);
+        setOk(`If ${email.trim()} has an account, a sign-in link is on its way. Open it on this device.`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -41,25 +50,24 @@ export function LoginForm() {
   }
 
   return (
-    <main className="grid min-h-screen place-items-center bg-canvas px-4">
-      <form onSubmit={submit} className="card w-full max-w-sm">
-        <div className="mb-4 flex items-center gap-2.5">
-          <div className="grid size-9 place-items-center rounded-[10px] bg-[#B3080B] font-bold text-white">P</div>
-          <div><b>Paramvah Billing</b><div className="text-xs text-muted">Owner sign in</div></div>
-        </div>
-        {msg ? <div className="mb-3 rounded-lg bg-[#fdf1f0] px-3 py-2.5 text-[13px] text-[#8a1f17]">{msg}</div> : null}
-        <div className="space-y-3">
-          <label className="block"><span className="label">Email</span>
-            <input className="input mt-1.5" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-          <label className="block"><span className="label">Password</span>
+    <AuthCard title="Sign in" sub="Welcome back."
+      footer={<>New here? <Link href={`/signup${next !== "/app" ? `?next=${encodeURIComponent(next)}` : ""}`} className="font-semibold text-[#1F4E9C]">Create an account</Link> · <Link href="/demo" className="font-semibold text-[#1F4E9C]">Try the demo</Link></>}>
+      <div className="mb-4 inline-flex w-full rounded-[10px] bg-[#ececf0] p-[3px]">
+        {([["password", "Password"], ["link", "Email me a link"]] as const).map(([m, l]) => (
+          <button key={m} type="button" onClick={() => { setMode(m); setError(null); setOk(null); }} className={`flex-1 rounded-lg px-3 py-1.5 text-[13px] font-semibold ${mode === m ? "bg-white text-ink shadow-sm" : "text-muted"}`}>{l}</button>
+        ))}
+      </div>
+      <FormError msg={error ?? REASONS[reason] ?? null} />
+      <FormOk msg={ok} />
+      <form onSubmit={submit} className="space-y-3">
+        <label className="block"><span className="label">Email</span>
+          <input className="input mt-1.5" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        {mode === "password" ? (
+          <label className="block"><span className="label flex justify-between">Password <Link href="/forgot-password" className="font-normal text-[#1F4E9C]">Forgot?</Link></span>
             <input className="input mt-1.5" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-        </div>
-        <button type="submit" disabled={busy || !supabaseConfigured}
-          className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#B3080B] px-3.5 py-2.5 font-semibold text-white hover:brightness-110 disabled:opacity-60">
-          {busy ? <Loader2 className="size-4 animate-spin" /> : <Lock className="size-4" />} Sign in
-        </button>
-        <p className="mt-4 text-center text-[13px] text-muted">Just looking? <Link href="/demo" className="font-semibold text-[#B3080B]">Try the demo</Link></p>
+        ) : null}
+        <SubmitButton busy={busy} disabled={!supabaseConfigured}>{mode === "password" ? "Sign in" : "Send sign-in link"}</SubmitButton>
       </form>
-    </main>
+    </AuthCard>
   );
 }

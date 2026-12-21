@@ -1,10 +1,11 @@
+import { testSettings } from "./fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildRenderModel, computeDocument, sampleDraftForLayout } from "../src/lib/document";
 import { defaultLayout, dependentsOf, fromSteps, newColumn, newSection, removeColumn, toSteps, validateLayout, type Layout } from "../src/lib/layout";
 import { defaultSettings } from "../src/lib/settings";
 
-const S = defaultSettings();
+const S = testSettings();
 
 test("default layouts are valid", () => {
   assert.deepEqual(validateLayout(defaultLayout("quotation")), []);

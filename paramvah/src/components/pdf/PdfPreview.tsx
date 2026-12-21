@@ -1,5 +1,6 @@
 "use client";
-import { Download, ExternalLink, Loader2 } from "lucide-react";
+import { Download, ExternalLink, Loader2, Printer } from "lucide-react";
+import { openPrintTab, printBytes } from "../docs/pdfActions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadPdfJs } from "./pdfjs";
 
@@ -52,6 +53,7 @@ export function PdfPreview({ bytes, fileName = "document.pdf", maxPages = 20 }: 
         <span className="flex-1" />
         {url ? <a className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1.5 font-semibold text-ink" href={url} target="_blank" rel="noreferrer"><ExternalLink className="size-4" />Open</a> : null}
         {url ? <a className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1.5 font-semibold text-ink" href={url} download={fileName}><Download className="size-4" />Download</a> : null}
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1.5 font-semibold text-ink" onClick={() => printBytes(bytes, openPrintTab())}><Printer className="size-4" />Print</button>
       </div>
       <div ref={host} className="max-h-[78vh] overflow-auto rounded-lg bg-[#e9e9ee] p-3" />
     </div>

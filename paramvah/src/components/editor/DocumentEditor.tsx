@@ -1,5 +1,5 @@
 "use client";
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, Eye, EyeOff, FilePlus2, Loader2, Pencil, Save, Send, UserPlus } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, ExternalLink, Eye, EyeOff, FilePlus2, Loader2, Pencil, Printer, Save, Send, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -15,7 +15,7 @@ import type { DocType } from "@/lib/numbering";
 import { A4, DEFAULT_MARGINS } from "@/lib/pdf/model";
 import type { Customer, Item } from "@/lib/records";
 import type { DocRecord, Letterhead, NextNumber } from "@/lib/store/types";
-import { getOrMakePdf } from "../docs/pdfActions";
+import { getOrMakePdf, openPrintTab, printBytes } from "../docs/pdfActions";
 import { CustomerForm } from "../records/CustomerForm";
 import { PdfPreview } from "../pdf/PdfPreview";
 import { PageBody, PageHeader } from "../Shell";
@@ -32,6 +32,15 @@ type Ctx = { layout: Layout; letterhead: Letterhead | null; lhBytes: Uint8Array 
 const LABEL: Record<DocType, string> = { quotation: "Quotation", invoice: "Invoice" };
 
 export function DocumentEditor({ docType }: { docType: DocType }) {
+  const { allowed } = useStore();
+  if (docType === "invoice" && !allowed("issueInvoice")) {
+    return <><PageHeader title="New Invoice" /><PageBody><div className="card"><EmptyState icon={<AlertTriangle />} title="Invoices are made by the accounts team">
+      Your role can create quotations but not invoices. Ask an accountant, admin or the owner to convert your quotation.</EmptyState></div></PageBody></>;
+  }
+  return <Editor docType={docType} />;
+}
+
+function Editor({ docType }: { docType: DocType }) {
   const { store, settings } = useStore();
   const router = useRouter();
   const toast = useToast();
@@ -451,6 +460,7 @@ function IssuedModal({ issued, docType, retry, retrying, onNew, onDone }: { issu
           {pdf && url ? (
             <div className="flex flex-wrap justify-center gap-2">
               <a href={url} download={fileName} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 font-semibold text-white"><Download className="size-4" />Download PDF</a>
+              <button type="button" onClick={() => printBytes(pdf, openPrintTab())} className="inline-flex items-center gap-2 rounded-lg border border-line px-3.5 py-2 font-semibold"><Printer className="size-4" />Print</button>
               <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-line px-3.5 py-2 font-semibold"><ExternalLink className="size-4" />Open PDF</a>
             </div>
           ) : pdfError ? (

@@ -1,5 +1,5 @@
 "use client";
-import { Ban, Copy, Download, FileText, IndianRupee, PenLine, ReceiptText, Trash2 } from "lucide-react";
+import { Ban, Copy, Download, FileText, IndianRupee, PenLine, Printer, ReceiptText, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { dmy } from "@/lib/dates";
@@ -7,7 +7,7 @@ import { draftFromDocument, type DraftMode } from "@/lib/document";
 import { stateName } from "@/lib/gst";
 import { formatINR } from "@/lib/money";
 import type { DocRecord, Payment } from "@/lib/store/types";
-import { downloadBytes, getOrMakePdf, pdfName } from "../docs/pdfActions";
+import { downloadBytes, getOrMakePdf, pdfName, openPrintTab, printBytes } from "../docs/pdfActions";
 import { PdfPreview } from "../pdf/PdfPreview";
 import { useStore } from "../StoreProvider";
 import { Button, Field, Skeleton, useAction } from "../ui/controls";
@@ -19,7 +19,7 @@ import { balanceOf, daysLate, isLive, isOverdue, StatusPill } from "./status";
 export function DocDetails({ doc: initial, all, onClose, onChanged }: {
   doc: DocRecord; all: DocRecord[]; onClose: () => void; onChanged: () => void;
 }) {
-  const { store, settings } = useStore();
+  const { store, settings, allowed } = useStore();
   const router = useRouter();
   const { busy, run } = useAction();
   const [doc, setDoc] = useState<DocRecord>(initial);
@@ -55,6 +55,11 @@ export function DocDetails({ doc: initial, all, onClose, onChanged }: {
 
   const showPdf = () => run("pdf", async () => { const r = await getOrMakePdf(store, doc); setPdf(r.bytes); setTab("pdf"); if (!doc.pdfPath) await changed(); });
   const download = () => run("dl", async () => { const r = await getOrMakePdf(store, doc); downloadBytes(r.bytes, pdfName(doc)); if (!doc.pdfPath) await changed(); });
+  const print = () => {
+    const tab = openPrintTab();
+    void run("print", async () => { const r = await getOrMakePdf(store, doc); printBytes(r.bytes, tab); if (!doc.pdfPath) await changed(); })
+      .then((ok) => { if (ok === undefined) tab?.close(); });
+  };
   const makeDraft = (mode: DraftMode) => run(mode, async () => {
     if (!snap || !settings) throw new Error("This document's data hasn't loaded yet.");
     const type = mode === "convert" ? "invoice" : doc.docType;
@@ -78,13 +83,14 @@ export function DocDetails({ doc: initial, all, onClose, onChanged }: {
         {/* actions */}
         <div className="mb-4 flex flex-wrap gap-2">
           <Button size="sm" onClick={download} loading={busy === "dl"}><Download className="size-4" />Download PDF</Button>
-          <Button size="sm" onClick={() => makeDraft("duplicate")} loading={busy === "duplicate"}><Copy className="size-4" />Duplicate</Button>
-          {doc.docType === "quotation" && live && doc.status !== "converted" ? (
+          <Button size="sm" onClick={print} loading={busy === "print"}><Printer className="size-4" />Print</Button>
+          {doc.docType === "quotation" || allowed("issueInvoice") ? <Button size="sm" onClick={() => makeDraft("duplicate")} loading={busy === "duplicate"}><Copy className="size-4" />Duplicate</Button> : null}
+          {doc.docType === "quotation" && live && doc.status !== "converted" && allowed("issueInvoice") ? (
             <Button size="sm" variant="primary" onClick={() => makeDraft("convert")} loading={busy === "convert"}><ReceiptText className="size-4" />Convert to invoice</Button>
           ) : null}
-          {doc.docType === "invoice" && live && bal > 0 ? <Button size="sm" variant="primary" onClick={() => setPaying(true)}><IndianRupee className="size-4" />Record payment</Button> : null}
-          {doc.docType === "invoice" && live && doc.paid === 0 ? <Button size="sm" onClick={() => makeDraft("revise")} loading={busy === "revise"}><PenLine className="size-4" />Revise</Button> : null}
-          {live && doc.paid === 0 && doc.status !== "converted" ? <Button size="sm" variant="danger" onClick={() => setCancelling(true)}><Ban className="size-4" />Cancel</Button> : null}
+          {doc.docType === "invoice" && live && bal > 0 && allowed("payments") ? <Button size="sm" variant="primary" onClick={() => setPaying(true)}><IndianRupee className="size-4" />Record payment</Button> : null}
+          {doc.docType === "invoice" && live && doc.paid === 0 && allowed("revise") ? <Button size="sm" onClick={() => makeDraft("revise")} loading={busy === "revise"}><PenLine className="size-4" />Revise</Button> : null}
+          {live && doc.paid === 0 && doc.status !== "converted" && allowed("cancel") ? <Button size="sm" variant="danger" onClick={() => setCancelling(true)}><Ban className="size-4" />Cancel</Button> : null}
         </div>
         {doc.docType === "quotation" && live && doc.status !== "converted" ? (
           <div className="mb-4 flex flex-wrap items-center gap-2 text-[13px]">
@@ -134,14 +140,14 @@ export function DocDetails({ doc: initial, all, onClose, onChanged }: {
           pdf ? <PdfPreview key={doc.id} bytes={pdf} fileName={pdfName(doc)} /> : <Skeleton className="h-64!" />
         ) : (
           !payments ? <Skeleton /> : !payments.length ? (
-            <div className="py-8 text-center text-muted"><IndianRupee className="mx-auto mb-2 size-6" />No payments yet.{live && bal > 0 ? <div className="mt-3"><Button variant="primary" size="sm" onClick={() => setPaying(true)}>Record payment</Button></div> : null}</div>
+            <div className="py-8 text-center text-muted"><IndianRupee className="mx-auto mb-2 size-6" />No payments yet.{live && bal > 0 && allowed("payments") ? <div className="mt-3"><Button variant="primary" size="sm" onClick={() => setPaying(true)}>Record payment</Button></div> : null}</div>
           ) : (
             <div className="overflow-hidden rounded-lg border border-line">
               {payments.map((p) => (
                 <div key={p.id} className="flex flex-wrap items-center gap-3 border-t border-line px-3.5 py-2.5 first:border-t-0">
                   <div className="min-w-0 flex-1"><b className="tabular-nums">{formatINR(p.amount)}</b> <span className="text-muted">· {p.mode} · {dmy(p.date)}</span>
                     {p.reference || p.note ? <div className="text-[12.5px] text-muted">{[p.reference && `Ref ${p.reference}`, p.note].filter(Boolean).join(" · ")}</div> : null}</div>
-                  {live ? <Button size="sm" variant="ghost" aria-label="Remove payment" loading={busy === `del-${p.id}`}
+                  {live && allowed("payments") ? <Button size="sm" variant="ghost" aria-label="Remove payment" loading={busy === `del-${p.id}`}
                     onClick={() => run(`del-${p.id}`, async () => { await store.deletePayment(p.id); await changed(); }, "Payment removed")}><Trash2 className="size-4" /></Button> : null}
                 </div>
               ))}

@@ -3,14 +3,17 @@ import { FileText, History, Home, LogOut, Menu, Package, ReceiptText, Settings a
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { APP_NAME } from "@/lib/brand";
+import type { Action } from "@/lib/roles";
 import { useStore } from "./StoreProvider";
+import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { Button, EmptyState } from "./ui/controls";
 
-const NAV: ({ section: string } | { href: string; label: string; icon: ReactNode; phase?: number })[] = [
+const NAV: ({ section: string } | { href: string; label: string; icon: ReactNode; phase?: number; need?: Action })[] = [
   { href: "", label: "Dashboard", icon: <Home /> },
   { section: "Create" },
   { href: "/quotations/new", label: "New Quotation", icon: <FileText />, phase: 2 },
-  { href: "/invoices/new", label: "New Invoice", icon: <ReceiptText />, phase: 2 },
+  { href: "/invoices/new", label: "New Invoice", icon: <ReceiptText />, phase: 2, need: "issueInvoice" },
   { section: "Records" },
   { href: "/history", label: "History", icon: <History />, phase: 4 },
   { href: "/customers", label: "Customers", icon: <Users />, phase: 2 },
@@ -21,7 +24,7 @@ const NAV: ({ section: string } | { href: string; label: string; icon: ReactNode
 export const PHASE_NOW = 4;
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { store, loadError, reloadSettings } = useStore();
+  const { store, loadError, reloadSettings, allowed } = useStore();
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -35,13 +38,12 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen">
       <aside className={`fixed inset-y-0 left-0 z-40 flex w-62 flex-col bg-side text-[#e9e9ee] transition-transform duration-200 md:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`} aria-label="Main menu">
-        <div className="flex items-center gap-2.5 px-4.5 pt-5 pb-4">
-          <div className="grid size-8.5 place-items-center rounded-[9px] bg-accent font-bold text-white">P</div>
-          <div className="leading-tight font-bold">Paramvah<span className="block text-[11px] font-medium tracking-[.6px] text-[#a9a9b3] uppercase">Billing</span></div>
-          <button className="ml-auto rounded-md p-1 md:hidden" onClick={() => setOpen(false)} aria-label="Close menu"><X className="size-5" /></button>
+        <div className="flex items-start">
+          <div className="min-w-0 flex-1"><WorkspaceSwitcher /></div>
+          <button className="mt-6 mr-2 rounded-md p-1 md:hidden" onClick={() => setOpen(false)} aria-label="Close menu"><X className="size-5" /></button>
         </div>
         <nav className="flex-1 overflow-auto px-2.5 py-1.5">
-          {NAV.map((n, i) => "section" in n ? (
+          {NAV.filter((n) => !("need" in n) || !n.need || allowed(n.need)).map((n, i) => "section" in n ? (
             <div key={i} className="px-2.5 pt-3.5 pb-1.5 text-[11px] tracking-[.8px] text-[#8d8d98] uppercase">{n.section}</div>
           ) : (
             <Link key={n.href} href={base + n.href} onClick={() => setOpen(false)}
@@ -56,6 +58,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <div className="mb-2 flex items-center gap-1.5 text-[#ffd27a]"><FlaskConical className="size-3.5" /> Demo mode</div>
           ) : null}
           <div>{who}</div>
+          <div className="mt-1 text-[10.5px] text-[#6f6f7a]">{APP_NAME}</div>
           <button className="mt-2 inline-flex items-center gap-1.5 text-[#d6d6dd] hover:text-white"
             onClick={async () => { await store.signOut(); router.push(store.mode === "demo" ? "/" : "/login"); }}>
             <LogOut className="size-3.5" /> {store.mode === "demo" ? "Leave demo" : "Sign out"}

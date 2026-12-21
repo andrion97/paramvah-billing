@@ -1,5 +1,6 @@
 import { Document, Font, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import { MM, type Margins, type PageSize, type RenderModel } from "./model";
+import { APP_NAME } from "../brand";
 
 let fontsReady = false;
 /** Registers Inter (includes the ₹ sign). `base` is the site origin in the browser, or a folder path in Node. */
@@ -53,7 +54,7 @@ export function DocumentPdf({ model, page, margins, showPageNumbers = true }: {
     paddingLeft: margins.left * MM, paddingRight: margins.right * MM,
   };
   return (
-    <Document title={model.title} creator="Paramvah Billing" producer="Paramvah Billing">
+    <Document title={model.title} creator={APP_NAME} producer={APP_NAME}>
       <Page size={[page.width, page.height]} style={[s.page, pad]} wrap>
         {/* Note: lineHeight on <Page> or a wrapper stops fixed page numbers from rendering, so it is not used. */}
         <View style={s.body}>

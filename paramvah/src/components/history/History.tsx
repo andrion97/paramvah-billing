@@ -1,11 +1,11 @@
 "use client";
-import { Download, FileText, Filter, ReceiptText, Search, X } from "lucide-react";
+import { Download, FileText, Filter, Printer, ReceiptText, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { dmy } from "@/lib/dates";
 import { formatINR } from "@/lib/money";
 import type { DocRecord } from "@/lib/store/types";
-import { downloadBytes, getOrMakePdf, pdfName } from "../docs/pdfActions";
+import { downloadBytes, getOrMakePdf, openPrintTab, pdfName, printBytes } from "../docs/pdfActions";
 import { DateInput } from "../editor/DateInput";
 import { PageBody, PageHeader } from "../Shell";
 import { useStore } from "../StoreProvider";
@@ -26,7 +26,7 @@ const STATUS_FILTERS: [string, string, (d: DocRecord) => boolean][] = [
 const PAGE = 60;
 
 export function HistoryPage() {
-  const { store } = useStore();
+  const { store, allowed } = useStore();
   const { busy, run } = useAction();
   const [docs, setDocs] = useState<DocRecord[] | null>(null);
   const [q, setQ] = useState("");
@@ -69,6 +69,11 @@ export function HistoryPage() {
   }, [filtered]);
   const anyFilter = q || type !== "all" || status !== "all" || fy !== "all" || from || to;
   const clear = () => { setQ(""); setType("all"); setStatus("all"); setFy("all"); setFrom(""); setTo(""); setShown(PAGE); };
+  const pr = (d: DocRecord) => {
+    const tab = openPrintTab();
+    void run(`pr-${d.id}`, async () => { const r = await getOrMakePdf(store, d); printBytes(r.bytes, tab); if (!d.pdfPath) void load(); })
+      .then((ok) => { if (ok === undefined) tab?.close(); });
+  };
   const dl = (d: DocRecord) => run(`dl-${d.id}`, async () => { const r = await getOrMakePdf(store, d); downloadBytes(r.bytes, pdfName(d)); if (!d.pdfPath) void load(); });
 
   return (
@@ -76,7 +81,7 @@ export function HistoryPage() {
       <PageHeader title="History" sub={docs ? `${docs.length} document${docs.length === 1 ? "" : "s"}` : undefined}
         actions={<>
           <Link href={`${store.basePath}/quotations/new`} className="inline-flex items-center gap-2 rounded-lg border border-line bg-white px-3.5 py-2 font-semibold hover:bg-[#fafafb]"><FileText className="size-4" /><span className="hidden sm:inline">New quotation</span></Link>
-          <Link href={`${store.basePath}/invoices/new`} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 font-semibold text-white hover:brightness-110"><ReceiptText className="size-4" />New invoice</Link>
+          {allowed("issueInvoice") ? <Link href={`${store.basePath}/invoices/new`} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 font-semibold text-white hover:brightness-110"><ReceiptText className="size-4" />New invoice</Link> : null}
         </>} />
       <PageBody>
         <div className="card mb-4">
@@ -122,12 +127,12 @@ export function HistoryPage() {
               <EmptyState icon={<Search />} title="Nothing matches" action={<Button onClick={clear}>Clear filters</Button>}>Try a different search or fewer filters.</EmptyState>
             ) : (
               <>
-                <div className="hidden grid-cols-[150px_96px_1fr_100px_130px_120px_44px] gap-3 border-b border-line bg-[#f6f6f8] px-5 py-2.5 text-xs font-semibold text-muted lg:grid">
+                <div className="hidden grid-cols-[150px_96px_1fr_100px_130px_120px_80px] gap-3 border-b border-line bg-[#f6f6f8] px-5 py-2.5 text-xs font-semibold text-muted lg:grid">
                   <span>Number</span><span>Date</span><span>Customer</span><span>Status</span><span className="text-right">Total</span><span className="text-right">Balance</span><span />
                 </div>
                 {filtered.slice(0, shown).map((d) => (
                   <div key={d.id} role="button" tabIndex={0} onClick={() => setOpen(d)} onKeyDown={(e) => { if (e.key === "Enter") setOpen(d); }}
-                    className={`grid cursor-pointer grid-cols-[1fr_auto] items-center gap-x-3 gap-y-0.5 border-t border-line px-5 py-3 first:border-t-0 hover:bg-[#fafafb] lg:grid-cols-[150px_96px_1fr_100px_130px_120px_44px] ${!isLive(d) ? "text-muted" : ""}`}>
+                    className={`grid cursor-pointer grid-cols-[1fr_auto] items-center gap-x-3 gap-y-0.5 border-t border-line px-5 py-3 first:border-t-0 hover:bg-[#fafafb] lg:grid-cols-[150px_96px_1fr_100px_130px_120px_80px] ${!isLive(d) ? "text-muted" : ""}`}>
                     <div className="flex items-center gap-2 font-semibold">
                       {d.docType === "invoice" ? <ReceiptText className="size-4 shrink-0 text-accent" /> : <FileText className="size-4 shrink-0 text-[#24406b]" />}
                       <span className={d.status === "cancelled" ? "line-through" : ""}>{d.docNo}</span>
@@ -140,7 +145,8 @@ export function HistoryPage() {
                       <span className="font-semibold lg:hidden">{formatINR(d.grandTotal)}</span>
                       <span className="hidden lg:inline">{d.docType === "invoice" && isLive(d) ? formatINR(balanceOf(d)) : "—"}</span>
                     </span>
-                    <span className="hidden justify-self-end lg:block" onClick={(e) => e.stopPropagation()}>
+                    <span className="hidden justify-self-end lg:flex" onClick={(e) => e.stopPropagation()}>
+                      <Button size="sm" variant="ghost" aria-label={`Print ${d.docNo}`} title="Print" loading={busy === `pr-${d.id}`} onClick={() => pr(d)}><Printer className="size-4" /></Button>
                       <Button size="sm" variant="ghost" aria-label={`Download ${d.docNo}`} title="Download PDF" loading={busy === `dl-${d.id}`} onClick={() => dl(d)}><Download className="size-4" /></Button>
                     </span>
                   </div>
