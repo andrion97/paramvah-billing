@@ -45,7 +45,9 @@ export function Dashboard() {
     const fyNow = fyOf(today);
     const inv = docs.filter((d) => d.docType === "invoice" && isLive(d));
     const invFy = inv.filter((d) => d.fy === fyNow.short);
-    const invoiced = invFy.reduce((a, d) => a + d.grandTotal, 0);
+    // Net of credit notes issued this year
+    const cns = docs.filter((d) => d.docType === "credit_note" && isLive(d));
+    const invoiced = invFy.reduce((a, d) => a + d.grandTotal, 0) - cns.filter((d) => d.fy === fyNow.short).reduce((a, d) => a + d.grandTotal, 0);
     const fyStart = `${fyNow.start}-04-01`;
     const received = payments.filter((p) => p.date >= fyStart).reduce((a, p) => a + p.amount, 0);
     const unpaid = inv.filter((d) => balanceOf(d) > 0).sort((a, b) => (a.dueDate ?? a.date).localeCompare(b.dueDate ?? b.date));
@@ -60,6 +62,7 @@ export function Dashboard() {
       months.push({ key, label: dt.toLocaleString("en-IN", { month: "short", timeZone: "UTC" }), invoiced: 0, received: 0 });
     }
     for (const d of inv) { const mo = months.find((x) => x.key === d.date.slice(0, 7)); if (mo) mo.invoiced += d.grandTotal; }
+    for (const d of cns) { const mo = months.find((x) => x.key === d.date.slice(0, 7)); if (mo) mo.invoiced = Math.max(0, mo.invoiced - d.grandTotal); }
     for (const p of payments) { const mo = months.find((x) => x.key === p.date.slice(0, 7)); if (mo) mo.received += p.amount; }
     return {
       fy: fyNow.short, invoiced, invCount: invFy.length, received, unpaid, overdue, quotes, months,
@@ -107,7 +110,7 @@ export function Dashboard() {
 
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             {!stats ? [0, 1, 2, 3].map((i) => <div key={i} className="card space-y-2"><Skeleton className="w-24" /><Skeleton className="h-7! w-32" /></div>) : ([
-              [`Invoiced in FY ${stats.fy}`, formatINR(stats.invoiced), `${stats.invCount} invoice${stats.invCount === 1 ? "" : "s"}`, `${base}/history?type=invoice`],
+              [`Invoiced in FY ${stats.fy}`, formatINR(stats.invoiced), `${stats.invCount} invoice${stats.invCount === 1 ? "" : "s"}, net of credit notes`, `${base}/history?type=invoice`],
               [`Received in FY ${stats.fy}`, formatINR(stats.received), (() => { const n = payments?.filter((p) => p.date >= `20${stats.fy.slice(0, 2)}-04-01`).length ?? 0; return `${n} payment${n === 1 ? "" : "s"}`; })(), null],
               ["Outstanding", formatINR(stats.outstanding), `${stats.unpaid.length} unpaid invoice${stats.unpaid.length === 1 ? "" : "s"}`, `${base}/history?status=unpaid`],
               ["Overdue", formatINR(stats.overdueAmt), stats.overdue.length ? `${stats.overdue.length} past due date` : "Nothing overdue", `${base}/history?status=overdue`],

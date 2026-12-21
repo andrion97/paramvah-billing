@@ -1,4 +1,4 @@
-import { Document, Font, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { Document, Font, Page, Path, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
 import { MM, type Margins, type PageSize, type RenderModel } from "./model";
 import { APP_NAME } from "../brand";
 
@@ -115,6 +115,14 @@ export function DocumentPdf({ model, page, margins, showPageNumbers = true }: {
             <Text style={{ marginTop: 34 }}>{sec.signature.name || ""}</Text>
             <Text style={{ color: "#555555" }}>{sec.signature.title || "Authorised Signatory"}</Text>
           </View>
+        ) : sec.kind === "bank" && model.payQr ? (
+          <View key={i} wrap={false} style={{ flexDirection: "row", alignItems: "flex-start" }}>
+            <View style={{ flexGrow: 1, flexShrink: 1 }}>
+              <Text style={[s.secTitle, { color: model.accent }]}>{sec.title}</Text>
+              <Text>{sec.text}</Text>
+            </View>
+            <PayQr qr={model.payQr} />
+          </View>
         ) : (
           <View key={i} wrap={false}>
             <Text style={[s.secTitle, { color: model.accent }]}>{sec.title}</Text>
@@ -146,5 +154,30 @@ export function DocumentPdf({ model, page, margins, showPageNumbers = true }: {
         ) : null}
       </Page>
     </Document>
+  );
+}
+
+/** UPI QR (quiet zone included) with a short caption underneath. */
+function PayQr({ qr }: { qr: NonNullable<RenderModel["payQr"]> }) {
+  const n = qr.rows.length, quiet = 2, size = 74;
+  let d = "";
+  qr.rows.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) {
+      if (row[x] !== "1") continue;
+      let run = 1;
+      while (x + run < row.length && row[x + run] === "1") run++;
+      d += `M${x + quiet} ${y + quiet}h${run}v1h-${run}z`;
+      x += run - 1;
+    }
+  });
+  return (
+    <View style={{ width: size + 18, alignItems: "center", marginTop: 10, marginLeft: 10 }}>
+      <Svg width={size} height={size} viewBox={`0 0 ${n + quiet * 2} ${n + quiet * 2}`}>
+        <Path d={d} fill="#000000" />
+      </Svg>
+      {qr.caption.map((t, i) => (
+        <Text key={i} style={{ fontSize: i ? 8.5 : 6.8, fontWeight: i ? 700 : 400, color: i ? "#222222" : "#555555", textAlign: "center", marginTop: i ? 1 : 2 }}>{t}</Text>
+      ))}
+    </View>
   );
 }

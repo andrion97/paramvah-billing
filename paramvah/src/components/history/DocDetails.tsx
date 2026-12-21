@@ -1,5 +1,5 @@
 "use client";
-import { Ban, Copy, Download, FileText, IndianRupee, PenLine, Printer, ReceiptText, Trash2 } from "lucide-react";
+import { Ban, Copy, Download, FileMinus, FileText, IndianRupee, PenLine, Printer, ReceiptText, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { dmy } from "@/lib/dates";
@@ -13,7 +13,8 @@ import { useStore } from "../StoreProvider";
 import { Button, Field, Skeleton, useAction } from "../ui/controls";
 import { Modal } from "../ui/modal";
 import { PaymentForm } from "./PaymentForm";
-import { balanceOf, daysLate, isLive, isOverdue, StatusPill } from "./status";
+import { DOC_LABEL } from "@/lib/numbering";
+import { balanceOf, daysLate, isLive, isOverdue, refundDue, StatusPill } from "./status";
 
 /** Everything about one issued document, with the actions allowed for its type and status. */
 export function DocDetails({ doc: initial, all, onClose, onChanged }: {
@@ -44,12 +45,14 @@ export function DocDetails({ doc: initial, all, onClose, onChanged }: {
 
   const changed = async () => { await refresh(); onChanged(); };
   const snap = doc.snapshot;
-  const label = doc.docType === "invoice" ? "Invoice" : "Quotation";
+  const label = DOC_LABEL[doc.docType];
   const live = isLive(doc);
   const bal = balanceOf(doc);
   const find = (pred: (d: DocRecord) => boolean) => all.find(pred);
   const source = doc.sourceDocId ? find((d) => d.id === doc.sourceDocId) : undefined;
   const convertedTo = find((d) => d.sourceDocId === doc.id && d.docType === "invoice");
+  const creditNotes = all.filter((d) => d.docType === "credit_note" && d.sourceDocId === doc.id);
+  const room = Math.max(0, Math.round((doc.grandTotal - (doc.credited ?? 0)) * 100) / 100);
   const replaces = doc.revisionOf ? find((d) => d.id === doc.revisionOf) : undefined;
   const replacedBy = find((d) => d.revisionOf === doc.id);
 
@@ -62,10 +65,10 @@ export function DocDetails({ doc: initial, all, onClose, onChanged }: {
   };
   const makeDraft = (mode: DraftMode) => run(mode, async () => {
     if (!snap || !settings) throw new Error("This document's data hasn't loaded yet.");
-    const type = mode === "convert" ? "invoice" : doc.docType;
+    const type = mode === "convert" ? "invoice" : mode === "credit" ? "credit_note" : doc.docType;
     const layout = await store.getLayout(type);
     const draftId = await store.saveDraft(draftFromDocument(mode, snap, doc.id, doc.docNo, layout, settings));
-    router.push(`${store.basePath}/${type}s/new?draft=${draftId}`);
+    router.push(`${store.basePath}/${{ quotation: "quotations", invoice: "invoices", credit_note: "credit-notes" }[type]}/new?draft=${draftId}`);
   });
 
   const row = (k: React.ReactNode, v: React.ReactNode) => <div className="flex justify-between gap-4 border-t border-line py-2 first:border-t-0"><span className="text-muted">{k}</span><span className="text-right">{v}</span></div>;
@@ -84,13 +87,14 @@ export function DocDetails({ doc: initial, all, onClose, onChanged }: {
         <div className="mb-4 flex flex-wrap gap-2">
           <Button size="sm" onClick={download} loading={busy === "dl"}><Download className="size-4" />Download PDF</Button>
           <Button size="sm" onClick={print} loading={busy === "print"}><Printer className="size-4" />Print</Button>
-          {doc.docType === "quotation" || allowed("issueInvoice") ? <Button size="sm" onClick={() => makeDraft("duplicate")} loading={busy === "duplicate"}><Copy className="size-4" />Duplicate</Button> : null}
+          {doc.docType === "quotation" || (doc.docType === "invoice" && allowed("issueInvoice")) ? <Button size="sm" onClick={() => makeDraft("duplicate")} loading={busy === "duplicate"}><Copy className="size-4" />Duplicate</Button> : null}
           {doc.docType === "quotation" && live && doc.status !== "converted" && allowed("issueInvoice") ? (
             <Button size="sm" variant="primary" onClick={() => makeDraft("convert")} loading={busy === "convert"}><ReceiptText className="size-4" />Convert to invoice</Button>
           ) : null}
           {doc.docType === "invoice" && live && bal > 0 && allowed("payments") ? <Button size="sm" variant="primary" onClick={() => setPaying(true)}><IndianRupee className="size-4" />Record payment</Button> : null}
-          {doc.docType === "invoice" && live && doc.paid === 0 && allowed("revise") ? <Button size="sm" onClick={() => makeDraft("revise")} loading={busy === "revise"}><PenLine className="size-4" />Revise</Button> : null}
-          {live && doc.paid === 0 && doc.status !== "converted" && allowed("cancel") ? <Button size="sm" variant="danger" onClick={() => setCancelling(true)}><Ban className="size-4" />Cancel</Button> : null}
+          {doc.docType === "invoice" && live && doc.paid === 0 && !doc.credited && allowed("revise") ? <Button size="sm" onClick={() => makeDraft("revise")} loading={busy === "revise"}><PenLine className="size-4" />Revise</Button> : null}
+          {doc.docType === "invoice" && live && room > 0 && allowed("revise") ? <Button size="sm" onClick={() => makeDraft("credit")} loading={busy === "credit"}><FileMinus className="size-4" />Credit note</Button> : null}
+          {live && doc.paid === 0 && !(doc.docType === "invoice" && doc.credited) && doc.status !== "converted" && allowed("cancel") ? <Button size="sm" variant="danger" onClick={() => setCancelling(true)}><Ban className="size-4" />Cancel</Button> : null}
         </div>
         {doc.docType === "quotation" && live && doc.status !== "converted" ? (
           <div className="mb-4 flex flex-wrap items-center gap-2 text-[13px]">
@@ -121,7 +125,9 @@ export function DocDetails({ doc: initial, all, onClose, onChanged }: {
                 {row("Place of supply", `${snap.draft.placeOfSupply} – ${stateName(snap.draft.placeOfSupply)}`)}
                 {row("GST", snap.computed.taxEnabled ? (snap.computed.mode === "IGST" ? "With GST · IGST" : "With GST · CGST + SGST") : "Without GST")}
                 {row("Items", `${snap.computed.rows.length} row${snap.computed.rows.length === 1 ? "" : "s"}`)}
-                {source ? row("From quotation", source.docNo) : null}
+                {source ? row(doc.docType === "credit_note" ? "Against invoice" : "From quotation", source.docNo) : null}
+                {doc.docType === "credit_note" && snap.draft.reason ? row("Reason", snap.draft.reason) : null}
+                {creditNotes.length ? row("Credit notes", <span>{creditNotes.map((c) => <span key={c.id} className="block">{c.docNo} · {formatINR(c.grandTotal)}{c.status === "cancelled" ? " (cancelled)" : ""}</span>)}</span>) : null}
                 {convertedTo ? row("Converted to", convertedTo.docNo) : null}
                 {replaces ? row("Replaces", replaces.docNo) : null}
                 {replacedBy ? row("Replaced by", replacedBy.docNo) : null}
@@ -131,8 +137,13 @@ export function DocDetails({ doc: initial, all, onClose, onChanged }: {
                 {row(snap.computed.taxEnabled ? "Taxable value" : "Total", formatINR(doc.subtotal))}
                 {snap.computed.taxEnabled ? row("GST", formatINR(doc.taxTotal)) : null}
                 {snap.computed.roundOff ? row("Round off", formatINR(snap.computed.roundOff)) : null}
-                {row(<b>Grand total</b>, <b>{formatINR(doc.grandTotal)}</b>)}
-                {doc.docType === "invoice" ? <>{row("Received", formatINR(doc.paid))}{row(<b>Balance</b>, <b className={bal > 0 ? "text-accent" : "text-[#1f8a4c]"}>{formatINR(bal)}</b>)}</> : null}
+                {row(<b>{doc.docType === "credit_note" ? "Credit amount" : "Grand total"}</b>, <b>{formatINR(doc.grandTotal)}</b>)}
+                {doc.docType === "invoice" ? <>
+                  {doc.credited ? row("Credit notes", `− ${formatINR(doc.credited)}`) : null}
+                  {row("Received", formatINR(doc.paid))}
+                  {row(<b>Balance</b>, <b className={bal > 0 ? "text-accent" : "text-[#1f8a4c]"}>{formatINR(bal)}</b>)}
+                  {refundDue(doc) > 0 ? row(<span className="text-[#a86400]">Refund or adjust</span>, <b className="text-[#a86400]">{formatINR(refundDue(doc))}</b>) : null}
+                </> : null}
               </div>
             </div>
           )
@@ -154,7 +165,7 @@ export function DocDetails({ doc: initial, all, onClose, onChanged }: {
             </div>
           )
         )}
-        <p className="mt-4 flex items-center gap-1.5 text-xs text-muted"><FileText className="size-3.5" />Issued documents can&apos;t be edited or deleted. Use Duplicate, Revise or Cancel.</p>
+        <p className="mt-4 flex items-center gap-1.5 text-xs text-muted"><FileText className="size-3.5" />Issued documents can&apos;t be edited or deleted. Use Duplicate, Revise, Credit note or Cancel.</p>
       </Modal>
 
       {paying ? <PaymentForm doc={doc} onClose={() => setPaying(false)} onSaved={async () => { await changed(); setTab("payments"); }} /> : null}

@@ -2,7 +2,7 @@
  * Document layouts: item-table columns, header fields and sections.
  * Phase 2 uses the defaults below; Phase 3 adds the editor. Every saved document keeps a copy of its layout.
  */
-import type { DocType } from "./numbering";
+import type { LayoutType } from "./numbering";
 
 export type ColumnType = "serial" | "text" | "number" | "currency" | "percentage" | "date" | "dropdown" | "calculated";
 /** What a column means to the app (used for the item catalogue and GST). Custom columns have no role. */
@@ -41,7 +41,7 @@ export type Layout = {
   gstColumn?: string; // column holding each row's GST %
 };
 
-export function defaultLayout(docType: DocType): Layout {
+export function defaultLayout(docType: LayoutType): Layout {
   const columns: Column[] = [
     { id: "sno", label: "#", type: "serial", width: 5, align: "center", role: "serial" },
     { id: "description", label: "Description", type: "text", width: 35, align: "left", role: "description" },

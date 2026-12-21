@@ -2,7 +2,7 @@
 import { fyOf, todayIso } from "../dates";
 import type { DocDraft } from "../document";
 import { defaultLayout, validateLayout, type Layout } from "../layout";
-import { formatDocNo, type DocType } from "../numbering";
+import { formatDocNo, layoutTypeOf, type DocType, type LayoutType } from "../numbering";
 import { A4 } from "../pdf/model";
 import { validateCustomer, validateItem, type Customer, type Item } from "../records";
 import { demoSettings, SECTIONS, validateSection, type SectionKey, type Settings } from "../settings";
@@ -24,7 +24,7 @@ type DemoState = {
   items: Item[];
   drafts: DraftRecord[];
   documents: DocRecord[];
-  layouts: Partial<Record<DocType, Layout>>;
+  layouts: Partial<Record<LayoutType, Layout>>;
   payments: Payment[];
   workspaceName?: string;
   members: Member[];
@@ -71,7 +71,7 @@ function load(): DemoState {
     ],
     invites: s.invites ?? [],
     // documents saved by earlier versions of the demo lack these fields
-    ...(s.documents ? { documents: s.documents.map((d) => Object.assign({ dueDate: d.snapshot?.draft.dueDate || null, cancelReason: null, sourceDocId: null, revisionOf: null }, d) as DocRecord) } : {}),
+    ...(s.documents ? { documents: s.documents.map((d) => Object.assign({ dueDate: d.snapshot?.draft.dueDate || null, cancelReason: null, sourceDocId: null, revisionOf: null, credited: 0 }, d) as DocRecord) } : {}),
   };
 }
 function save(s: DemoState) {
@@ -96,6 +96,13 @@ async function ensureSeed(): Promise<DemoState> {
 }
 
 const strip = (d: DocRecord): DocRecord => { const { snapshot: _s, ...rest } = d; void _s; return rest; };
+
+/** Same rule as the database's settle_status(). */
+function settleStatus(paid: number, credited: number, total: number): DocRecord["status"] {
+  if (credited > 0 && credited + 0.005 >= total) return "credited";
+  if (paid > 0 && paid + credited + 0.005 >= total) return "paid";
+  return paid > 0 ? "partially_paid" : "issued";
+}
 
 export function createDemoStore(): Store {
   const store: Store = {
@@ -213,6 +220,20 @@ export function createDemoStore(): Store {
       await delay(60);
       return load().items.filter((c) => includeArchived || !c.archived).sort((a, b) => a.name.localeCompare(b.name));
     },
+    async importCustomers(rows) {
+      await delay(200);
+      const s = load();
+      const clean = rows.map((r) => ({ ...validateCustomer(r), id: id(), updatedAt: now() }));
+      s.customers.push(...clean); save(s);
+      return clean.length;
+    },
+    async importItems(rows) {
+      await delay(200);
+      const s = load();
+      const clean = rows.map((r) => ({ ...validateItem(r, s.settings.gst.rates), id: id(), updatedAt: now() }));
+      s.items.push(...clean); save(s);
+      return clean.length;
+    },
     async saveItem(it) {
       await delay();
       const s = load();
@@ -234,7 +255,7 @@ export function createDemoStore(): Store {
     },
 
     // ---- layouts & drafts ----
-    async getLayout(docType) { return load().layouts[docType] ?? defaultLayout(docType); },
+    async getLayout(docType) { const lt = layoutTypeOf(docType); return load().layouts[lt] ?? defaultLayout(lt); },
     async saveLayout(docType, layout) {
       await delay();
       const errs = validateLayout(layout);
@@ -269,7 +290,14 @@ export function createDemoStore(): Store {
       const s = load(); // work on a copy; written once at the end, so a failure saves nothing
       const d = snap.draft;
       const src = d.links?.sourceDocId ? s.documents.find((x) => x.id === d.links!.sourceDocId) : undefined;
-      if (d.links?.sourceDocId) {
+      if (d.docType === "credit_note") {
+        if (!src || src.docType !== "invoice") throw new Error("The invoice for this credit note was not found.");
+        if (["cancelled", "superseded"].includes(src.status)) throw new Error(`Invoice ${src.docNo} is ${src.status}; a credit note can't be made against it.`);
+        if (d.date < src.date) throw new Error(`The credit note date can't be before the invoice date (${src.date.split("-").reverse().join("-")}).`);
+        const room = round2(src.grandTotal - (src.credited ?? 0));
+        if (snap.computed.grandTotal <= 0) throw new Error("The credit amount must be more than zero.");
+        if (snap.computed.grandTotal > room + 0.005) throw new Error(`That is more than can still be credited on invoice ${src.docNo} (₹${room.toFixed(2)}).`);
+      } else if (d.links?.sourceDocId) {
         if (!src || src.docType !== "quotation") throw new Error("The quotation to convert was not found.");
         if (["converted", "cancelled", "superseded"].includes(src.status)) throw new Error(`Quotation ${src.docNo} is already ${src.status}.`);
       }
@@ -278,21 +306,25 @@ export function createDemoStore(): Store {
         if (!old || old.docType !== "invoice") throw new Error("The invoice to revise was not found.");
         if (["cancelled", "superseded"].includes(old.status)) throw new Error(`Invoice ${old.docNo} is already ${old.status}.`);
         if (old.paid > 0) throw new Error(`Invoice ${old.docNo} has payments recorded. Remove them first, then record them on the revised invoice.`);
+        if ((old.credited ?? 0) > 0) throw new Error(`Invoice ${old.docNo} has credit notes. Cancel them first, or keep the invoice and use credit notes instead.`);
       }
       const fy = fyOf(d.date);
       const key = `${d.docType}|${fy.short}`;
       const used = Math.max(s.counters[key] ?? 0, ...s.documents.filter((x) => x.docType === d.docType && x.fy === fy.short).map((x) => x.seq));
       const seq = used + 1;
       const docNo = formatDocNo(s.settings.numbering[d.docType], fy, seq);
-      if (s.documents.some((x) => x.docNo === docNo)) throw new Error(`Number ${docNo} already exists.`);
+      if (s.documents.some((x) => x.docNo === docNo)) throw new Error(`Number ${docNo} is already used by another document. Use a different prefix for each document type.`);
       const rec: DocRecord = {
         id: id(), docType: d.docType, docNo, fy: fy.short, seq, date: d.date, customerId: d.customerId, customerName: d.billTo.name.trim(),
-        subtotal: snap.computed.subtotal, taxTotal: snap.computed.taxTotal, grandTotal: snap.computed.grandTotal, paid: 0,
+        subtotal: snap.computed.subtotal, taxTotal: snap.computed.taxTotal, grandTotal: snap.computed.grandTotal, paid: 0, credited: 0,
         status: "issued", pdfPath: null, createdAt: now(), snapshot: { schema: 1, ...snap, draft: { ...d, draftId: null } },
-        dueDate: d.dueDate || null, cancelReason: null, sourceDocId: src?.id ?? null, revisionOf: old?.id ?? null,
+        dueDate: d.docType === "credit_note" ? null : d.dueDate || null, cancelReason: null, sourceDocId: src?.id ?? null, revisionOf: old?.id ?? null,
       };
       s.documents.push(rec);
-      if (src) src.status = "converted";
+      if (src && d.docType === "credit_note") {
+        src.credited = round2((src.credited ?? 0) + rec.grandTotal);
+        src.status = settleStatus(src.paid, src.credited, src.grandTotal);
+      } else if (src) src.status = "converted";
       if (old) old.status = "superseded";
       s.counters[key] = seq;
       if (d.draftId) s.drafts = s.drafts.filter((x) => x.id !== d.draftId);
@@ -312,7 +344,7 @@ export function createDemoStore(): Store {
     },
     async listDocuments(opts = {}) {
       await delay(60);
-      return load().documents.filter((d) => !opts.docType || d.docType === opts.docType)
+      return load().documents.filter((d) => (!opts.docType || d.docType === opts.docType) && (!opts.sourceDocId || d.sourceDocId === opts.sourceDocId))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, opts.limit ?? 1000).map(strip);
     },
     async getDocument(did) {
@@ -333,10 +365,10 @@ export function createDemoStore(): Store {
       const amount = round2(Number(p.amount));
       if (!p.date) throw new Error("Enter the payment date.");
       if (!(amount > 0)) throw new Error("Enter an amount greater than zero.");
-      if (d.paid + amount > d.grandTotal + 0.005) throw new Error(`That is more than the balance of ₹${(d.grandTotal - d.paid).toFixed(2)}.`);
+      if (d.paid + (d.credited ?? 0) + amount > d.grandTotal + 0.005) throw new Error(`That is more than the balance of ₹${Math.max(0, d.grandTotal - d.paid - (d.credited ?? 0)).toFixed(2)}.`);
       s.payments.push({ id: id(), docId, date: p.date, amount, mode: p.mode, reference: p.reference, note: p.note, createdAt: now() });
       d.paid = round2(d.paid + amount);
-      d.status = d.paid + 0.005 >= d.grandTotal ? "paid" : "partially_paid";
+      d.status = settleStatus(d.paid, d.credited ?? 0, d.grandTotal);
       save(s); return d;
     },
     async deletePayment(pid) {
@@ -348,7 +380,7 @@ export function createDemoStore(): Store {
       if (["cancelled", "superseded"].includes(d.status)) throw new Error(`Invoice ${d.docNo} is ${d.status}.`);
       s.payments = s.payments.filter((x) => x.id !== pid);
       d.paid = round2(s.payments.filter((x) => x.docId === d.id).reduce((a, x) => a + x.amount, 0));
-      d.status = d.paid <= 0 ? "issued" : d.paid + 0.005 >= d.grandTotal ? "paid" : "partially_paid";
+      d.status = settleStatus(d.paid, d.credited ?? 0, d.grandTotal);
       save(s); return d;
     },
     async cancelDocument(docId, reason) {
@@ -359,7 +391,13 @@ export function createDemoStore(): Store {
       if (!reason.trim()) throw new Error("Please give a reason for cancelling.");
       if (["cancelled", "superseded"].includes(d.status)) throw new Error(`${d.docNo} is already ${d.status}.`);
       if (d.paid > 0) throw new Error(`${d.docNo} has payments recorded. Remove them before cancelling.`);
+      if (d.docType === "invoice" && (d.credited ?? 0) > 0) throw new Error(`${d.docNo} has credit notes. Cancel those first.`);
       d.status = "cancelled"; d.cancelReason = reason.trim();
+      const inv = d.docType === "credit_note" && d.sourceDocId ? s.documents.find((x) => x.id === d.sourceDocId) : undefined;
+      if (inv) {
+        inv.credited = Math.max(0, round2((inv.credited ?? 0) - d.grandTotal));
+        if (!["cancelled", "superseded"].includes(inv.status)) inv.status = settleStatus(inv.paid, inv.credited, inv.grandTotal);
+      }
       save(s); return d;
     },
     async setQuotationStatus(docId, status) {

@@ -11,7 +11,7 @@ import {
 import { GST_STATES, isValidGstin, stateName } from "@/lib/gst";
 import type { Layout } from "@/lib/layout";
 import { formatINR } from "@/lib/money";
-import type { DocType } from "@/lib/numbering";
+import { DOC_LABEL, layoutTypeOf, type DocType } from "@/lib/numbering";
 import { A4, DEFAULT_MARGINS } from "@/lib/pdf/model";
 import type { Customer, Item } from "@/lib/records";
 import type { DocRecord, Letterhead, NextNumber } from "@/lib/store/types";
@@ -29,13 +29,17 @@ import { ItemsTable } from "./ItemsTable";
 import { LivePreview } from "./LivePreview";
 
 type Ctx = { layout: Layout; letterhead: Letterhead | null; lhBytes: Uint8Array | null; customers: Customer[]; items: Item[] };
-const LABEL: Record<DocType, string> = { quotation: "Quotation", invoice: "Invoice" };
+const LABEL = DOC_LABEL;
 
 export function DocumentEditor({ docType }: { docType: DocType }) {
   const { allowed } = useStore();
   if (docType === "invoice" && !allowed("issueInvoice")) {
     return <><PageHeader title="New Invoice" /><PageBody><div className="card"><EmptyState icon={<AlertTriangle />} title="Invoices are made by the accounts team">
       Your role can create quotations but not invoices. Ask an accountant, admin or the owner to convert your quotation.</EmptyState></div></PageBody></>;
+  }
+  if (docType === "credit_note" && !allowed("revise")) {
+    return <><PageHeader title="Credit note" /><PageBody><div className="card"><EmptyState icon={<AlertTriangle />} title="Credit notes are made by the accounts team">
+      Your role can&apos;t issue credit notes. Ask an accountant, admin or the owner.</EmptyState></div></PageBody></>;
   }
   return <Editor docType={docType} />;
 }
@@ -61,6 +65,8 @@ function Editor({ docType }: { docType: DocType }) {
   // Side-by-side preview needs a wide screen; on laptops it starts collapsed so the item table has room.
   const [sidePreview, setSidePreview] = useState(() => typeof window !== "undefined" && window.innerWidth >= 1536);
   const [savedBody, setSavedBody] = useState("");
+  /** Credit notes: the invoice being credited (for how much can still be credited). */
+  const [srcInvoice, setSrcInvoice] = useState<DocRecord | null>(null);
   const frozen = useRef(false); // stops autosave once issuing starts
 
   const setDraft = useCallback((fn: (d: DocDraft) => DocDraft) => { setDraftState((d) => (d ? fn(d) : d)); setDirty(true); }, []);
@@ -78,8 +84,10 @@ function Editor({ docType }: { docType: DocType }) {
       ]);
       const letterhead = lhs.find((l) => l.isActive) ?? null;
       const lhBytes = letterhead ? await store.letterheadBytes(letterhead).catch(() => null) : null;
-      if (cancelled) return;
       const d = saved && saved.docType === docType ? saved.data : newDraft(docType, settings, layout);
+      const inv = docType === "credit_note" && d.links?.sourceDocId ? await store.getDocument(d.links.sourceDocId).catch(() => null) : null;
+      if (cancelled) return;
+      setSrcInvoice(inv);
       setSavedBody(saved ? JSON.stringify({ ...d, draftId: null }) : "");
       setCtx({ layout, letterhead, lhBytes, customers, items });
       setDraftState(d);
@@ -166,6 +174,8 @@ function Editor({ docType }: { docType: DocType }) {
   const startIssue = () => {
     if (!draft || !ctx || !settings || !computed) { toast(calcResult.err ?? "Not ready yet.", "err"); return; }
     const errs = validateForIssue(draft, ctx.layout, settings, computed);
+    if (docType === "credit_note" && srcInvoice && computed.grandTotal > creditRoom(srcInvoice) + 0.005)
+      errs.push(`The credit amount is more than can still be credited on ${srcInvoice.docNo} (${formatINR(creditRoom(srcInvoice))}). Reduce quantities or rates.`);
     setErrors(errs);
     if (errs.length) { setTab("edit"); window.scrollTo({ top: 0, behavior: "smooth" }); toast(`Please fix ${errs.length === 1 ? "1 thing" : `${errs.length} things`} before saving.`, "err"); return; }
     setConfirm(true);
@@ -211,7 +221,8 @@ function Editor({ docType }: { docType: DocType }) {
 
   // ---- render ----
   const base = store.basePath;
-  const title = draft?.links?.revisionOfNo ? `Revise ${draft.links.revisionOfNo}` : draft?.links?.sourceDocNo ? `Invoice from ${draft.links.sourceDocNo}` : `New ${LABEL[docType].toLowerCase()}`;
+  const title = docType === "credit_note" ? `Credit note${draft?.links?.sourceDocNo ? ` for ${draft.links.sourceDocNo}` : ""}`
+    : draft?.links?.revisionOfNo ? `Revise ${draft.links.revisionOfNo}` : draft?.links?.sourceDocNo ? `Invoice from ${draft.links.sourceDocNo}` : `New ${LABEL[docType].toLowerCase()}`;
   if (loadErr) return <><PageHeader title={title} /><PageBody><div className="card"><EmptyState icon={<AlertTriangle />} title="Couldn't open the editor">{loadErr}</EmptyState></div></PageBody></>;
   if (!draft || !ctx || !settings) {
     return <><PageHeader title={title} /><PageBody><div className="grid gap-4 lg:grid-cols-[1fr_420px]"><div className="card space-y-3"><Skeleton className="w-40" /><Skeleton /><Skeleton /><Skeleton className="h-40!" /></div><div className="card"><Skeleton className="aspect-[1/1.414] h-auto!" /></div></div></PageBody></>;
@@ -219,6 +230,11 @@ function Editor({ docType }: { docType: DocType }) {
   const taxEnabled = computed?.taxEnabled ?? (settings.gst.enabled && settings.gst.registrationType === "regular");
   const mode = draft.placeOfSupply === settings.business.stateCode ? "CGST + SGST (same state)" : "IGST (other state)";
   const dueLabel = docType === "quotation" ? "Valid until" : "Due date";
+  const isCN = docType === "credit_note";
+  if (isCN && !draft.links?.sourceDocId) {
+    return <><PageHeader title="Credit note" /><PageBody><div className="card"><EmptyState icon={<AlertTriangle />} title="Start from the invoice">
+      A credit note is always made against an invoice. Open the invoice in <Link className="font-semibold text-accent" href={`${base}/history`}>History</Link> and choose <b>Credit note</b>.</EmptyState></div></PageBody></>;
+  }
 
   return (
     <>
@@ -233,7 +249,13 @@ function Editor({ docType }: { docType: DocType }) {
             <AlertTriangle className="mt-0.5 size-4 shrink-0" /><span>No letterhead is set, so the PDF will be plain. <Link className="font-semibold underline" href={`${base}/settings#letterhead`}>Add your letterhead</Link></span>
           </div>
         ) : null}
-        {draft.links?.sourceDocNo ? (
+        {isCN ? (
+          <div className="mb-4 rounded-xl border border-[#c9d8f0] bg-[#eef3fb] px-4 py-3 text-[13px] text-[#24406b]">
+            <b>Credit note against invoice {draft.links?.sourceDocNo}{draft.links?.sourceDocDate ? ` dated ${dmy(draft.links.sourceDocDate)}` : ""}.</b>{" "}
+            The items are copied from the invoice. Keep only what you are crediting — for returned goods change the quantities; for a price correction change the rates to the difference.
+            {srcInvoice ? <> Up to <b>{formatINR(creditRoom(srcInvoice))}</b> can still be credited.</> : null}
+          </div>
+        ) : draft.links?.sourceDocNo ? (
           <div className="mb-4 rounded-xl border border-[#c9d8f0] bg-[#eef3fb] px-4 py-3 text-[13px] text-[#24406b]">
             <b>Converting quotation {draft.links.sourceDocNo} into an invoice.</b> When you issue this invoice, the quotation is marked as invoiced. Check quantities and rates before issuing.
           </div>
@@ -266,7 +288,7 @@ function Editor({ docType }: { docType: DocType }) {
                 <span className="text-[13px] text-muted">Number when saved:</span>
                 {next ? <Pill tone="accent">{next.docNo}</Pill> : <Skeleton className="w-28" />}
               </div>
-              {settings.gst.enabled && settings.gst.registrationType === "regular" ? (
+              {settings.gst.enabled && settings.gst.registrationType === "regular" && !isCN ? (
                 <div className="mb-4 flex flex-wrap items-center gap-3">
                   <div className="inline-flex rounded-[10px] bg-[#ececf0] p-[3px]" role="radiogroup" aria-label="GST on this document">
                     {([[true, "With GST"], [false, "Without GST"]] as const).map(([v, l]) => (
@@ -281,7 +303,15 @@ function Editor({ docType }: { docType: DocType }) {
               ) : null}
               <div className="grid gap-x-4 gap-y-3.5 sm:grid-cols-2">
                 <Field label="Date">{(id) => <DateInput id={id} value={draft.date} onChange={(v) => setDraft((d) => ({ ...d, date: v }))} />}</Field>
-                <Field label={dueLabel} help="Leave empty to leave it off the document.">{(id) => <DateInput id={id} allowEmpty value={draft.dueDate} onChange={(v) => setDraft((d) => ({ ...d, dueDate: v }))} />}</Field>
+                {isCN ? (
+                  <Field label="Reason for the credit">{(id) => (
+                    <>
+                      <input id={id} className="input" list="cn-reasons" maxLength={120} placeholder="e.g. Goods returned" value={draft.reason ?? ""} onChange={(e) => setDraft((d) => ({ ...d, reason: e.target.value }))} />
+                      <datalist id="cn-reasons">{["Goods returned", "Rate difference / discount after billing", "Excess quantity billed", "Deficiency in service", "Wrong GST rate charged"].map((r) => <option key={r} value={r} />)}</datalist>
+                    </>)}</Field>
+                ) : (
+                  <Field label={dueLabel} help="Leave empty to leave it off the document.">{(id) => <DateInput id={id} allowEmpty value={draft.dueDate} onChange={(v) => setDraft((d) => ({ ...d, dueDate: v }))} />}</Field>
+                )}
                 {ctx.layout.headerFields.map((f) => (
                   <Field key={f.id} label={f.label}>{(id) => f.type === "date"
                     ? <DateInput id={id} allowEmpty value={draft.header[f.id] ?? ""} onChange={(v) => setDraft((d) => ({ ...d, header: { ...d.header, [f.id]: v } }))} />
@@ -294,7 +324,7 @@ function Editor({ docType }: { docType: DocType }) {
             {/* Customer */}
             <section className="card">
               <h2 className="mb-3 text-[15px] font-semibold">Customer</h2>
-              <div className="flex flex-wrap gap-2">
+              <div className={`flex flex-wrap gap-2 ${isCN ? "hidden" : ""}`}>
                 <div className="min-w-60 flex-1"><CustomerPicker customers={ctx.customers} selectedName={draft.billTo.name} onPick={pickCustomer} onNew={(q) => setNewCust(q)} /></div>
                 <Button onClick={() => setNewCust("")}><UserPlus className="size-4" /><span className="hidden sm:inline">New customer</span></Button>
               </div>
@@ -361,14 +391,14 @@ function Editor({ docType }: { docType: DocType }) {
             <section className="card">
               <h2 className="mb-3 text-[15px] font-semibold">Terms, notes and other sections</h2>
               <div className="space-y-3.5">
-                {ctx.layout.sections.filter((s) => s.visible).map((s) => s.kind === "bank" ? (
+                {ctx.layout.sections.filter((s) => s.visible && !(isCN && s.kind === "bank")).map((s) => s.kind === "bank" ? (
                   <p key={s.id} className="text-[13px] text-muted"><b className="text-ink">{s.title}:</b> {settings.bank.accountNumber ? `printed from Settings (A/c ${settings.bank.accountNumber.slice(-4).padStart(8, "•")}, ${settings.bank.ifsc}).` : <>not printed — <Link className="font-semibold text-accent" href={`${base}/settings#bank`}>add bank details</Link>.</>}</p>
                 ) : s.kind === "signature" ? (
                   <p key={s.id} className="text-[13px] text-muted"><b className="text-ink">Signature:</b> “For {settings.business.legalName}”{settings.business.signatoryName ? `, ${settings.business.signatoryName}` : ""}.</p>
                 ) : (
                   <Field key={s.id} label={s.title}>{(id) => <textarea id={id} className="input min-h-20" placeholder={s.kind === "notes" ? "Optional notes for the customer" : ""} value={draft.sectionText[s.id] ?? s.text ?? ""} onChange={(e) => setDraft((d) => ({ ...d, sectionText: { ...d.sectionText, [s.id]: e.target.value } }))} />}</Field>
                 ))}
-                <p className="text-xs text-muted">Change columns, fields and sections in <Link className="font-semibold text-accent" href={`${base}/settings#layout-${docType}`}>Settings → {LABEL[docType]} layout</Link>.</p>
+                <p className="text-xs text-muted">Change columns, fields and sections in <Link className="font-semibold text-accent" href={`${base}/settings#layout-${layoutTypeOf(docType)}`}>Settings → {LABEL[layoutTypeOf(docType)]} layout</Link>.</p>
               </div>
             </section>
           </div>
@@ -392,7 +422,7 @@ function Editor({ docType }: { docType: DocType }) {
         {/* Sticky action bar */}
         <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex items-center gap-3 border-t border-line bg-white/95 px-4 py-3 backdrop-blur md:-mx-7 md:px-7">
           <div className="min-w-0 flex-1">
-            <div className="text-xs text-muted">{docType === "quotation" ? "Total amount" : "Grand total"}</div>
+            <div className="text-xs text-muted">{docType === "quotation" ? "Total amount" : isCN ? "Credit amount" : "Grand total"}</div>
             <div className="text-lg font-bold tabular-nums">{formatINR(computed?.grandTotal ?? 0)}</div>
           </div>
           <Button onClick={saveDraftNow} loading={busy === "draft"} className="sm:hidden" aria-label="Save draft"><Save className="size-4" /></Button>
@@ -414,9 +444,10 @@ function Editor({ docType }: { docType: DocType }) {
             <div className="flex justify-between gap-3"><span className="text-muted">Total</span><b>{formatINR(computed?.grandTotal ?? 0)}</b></div>
             <div className="flex justify-between gap-3"><span className="text-muted">GST</span><b>{computed?.taxEnabled ? `Included (${formatINR(computed.taxTotal)})` : "Without GST"}</b></div>
           </div>
-          {draft.links?.sourceDocNo ? <p>Quotation <b>{draft.links.sourceDocNo}</b> will be marked as invoiced.</p> : null}
+          {isCN ? <p>The amount still owed on invoice <b>{draft.links?.sourceDocNo}</b> goes down by <b>{formatINR(computed?.grandTotal ?? 0)}</b>.</p>
+            : draft.links?.sourceDocNo ? <p>Quotation <b>{draft.links.sourceDocNo}</b> will be marked as invoiced.</p> : null}
           {draft.links?.revisionOfNo ? <p>Invoice <b>{draft.links.revisionOfNo}</b> will be marked as replaced by this one.</p> : null}
-          <p className="text-muted">Once issued, the {LABEL[docType].toLowerCase()} keeps its own copy of these details and can&apos;t be edited or deleted{docType === "invoice" ? " — only cancelled or revised" : ""}. The number is confirmed when you click Issue.</p>
+          <p className="text-muted">Once issued, the {LABEL[docType].toLowerCase()} keeps its own copy of these details and can&apos;t be edited or deleted{docType === "invoice" ? " — only cancelled or revised" : isCN ? " — only cancelled" : ""}. The number is confirmed when you click Issue.</p>
         </div>
       </Confirm>
 
@@ -425,6 +456,9 @@ function Editor({ docType }: { docType: DocType }) {
     </>
   );
 }
+
+/** How much can still be credited on an invoice. */
+const creditRoom = (inv: DocRecord) => Math.max(0, Math.round((inv.grandTotal - (inv.credited ?? 0)) * 100) / 100);
 
 function Totals({ c, docType }: { c: Computed; docType: DocType }) {
   const line = (k: string, v: number, strong = false) => (
@@ -439,7 +473,7 @@ function Totals({ c, docType }: { c: Computed; docType: DocType }) {
           ? <div key={t.rate}>{line(`IGST @ ${t.rate}% on ${formatINR(t.taxable)}`, t.igst)}</div>
           : <div key={t.rate}>{line(`CGST @ ${t.rate / 2}%`, t.cgst)}{line(`SGST @ ${t.rate / 2}%`, t.sgst)}</div>)}
         {c.roundOff !== 0 ? line("Round off", c.roundOff) : null}
-        {line(docType === "quotation" ? "Total amount" : "Grand total", c.grandTotal, true)}
+        {line(docType === "quotation" ? "Total amount" : docType === "credit_note" ? "Credit amount" : "Grand total", c.grandTotal, true)}
       </div>
     </section>
   );
@@ -473,7 +507,7 @@ function IssuedModal({ issued, docType, retry, retrying, onNew, onDone }: { issu
           )}
         </div>
         <div className="mt-5 flex flex-wrap justify-center gap-2 border-t border-line pt-4">
-          <button className="inline-flex items-center gap-2 rounded-lg border border-line px-3.5 py-2 font-semibold" onClick={onNew}><FilePlus2 className="size-4" />New {LABEL[docType].toLowerCase()}</button>
+          {docType !== "credit_note" ? <button className="inline-flex items-center gap-2 rounded-lg border border-line px-3.5 py-2 font-semibold" onClick={onNew}><FilePlus2 className="size-4" />New {LABEL[docType].toLowerCase()}</button> : null}
           <button className="rounded-lg px-3.5 py-2 font-semibold text-muted hover:bg-black/5" onClick={onDone}>Go to dashboard</button>
         </div>
       </div>

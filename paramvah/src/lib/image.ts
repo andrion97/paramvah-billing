@@ -66,7 +66,7 @@ function palette(c: HTMLCanvasElement): string[] {
   const picked: { n: number; r: number; g: number; b: number }[] = [];
   for (const e of [...buckets.values()].sort((a, b) => b.n - a.n)) {
     const m = { n: e.n, r: e.r / e.n, g: e.g / e.n, b: e.b / e.n };
-    if (picked.every((p) => Math.abs(p.r - m.r) + Math.abs(p.g - m.g) + Math.abs(p.b - m.b) > 90)) picked.push(m);
+    if (picked.every((p) => Math.abs(p.r - m.r) + Math.abs(p.g - m.g) + Math.abs(p.b - m.b) > 150)) picked.push(m);
     if (picked.length === 4) break;
   }
   return picked.map((e) => {
@@ -81,4 +81,20 @@ export async function loadFonts(): Promise<{ regular: Uint8Array; bold: Uint8Arr
   const get = async (f: string) => new Uint8Array(await (await fetch(`/fonts/${f}`)).arrayBuffer());
   const [regular, bold] = await Promise.all([get("Inter-400Regular.ttf"), get("Inter-700Bold.ttf")]);
   return { regular, bold };
+}
+
+/** Brand colours from a stored PNG logo (for the colour picker in Settings). */
+export async function paletteFromPng(png: Uint8Array): Promise<string[]> {
+  const url = URL.createObjectURL(new Blob([png as BlobPart], { type: "image/png" }));
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image(); i.onload = () => resolve(i); i.onerror = () => reject(new Error("bad image")); i.src = url;
+    });
+    const c = document.createElement("canvas");
+    const k = Math.min(1, 300 / Math.max(img.naturalWidth, img.naturalHeight));
+    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+    return palette(c);
+  } catch { return []; }
+  finally { URL.revokeObjectURL(url); }
 }

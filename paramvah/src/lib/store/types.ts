@@ -1,6 +1,6 @@
 import type { DocDraft, DocSnapshot } from "../document";
 import type { Layout } from "../layout";
-import type { DocType } from "../numbering";
+import type { DocType, LayoutType } from "../numbering";
 import type { Customer, Item } from "../records";
 import type { Margins, PageSize } from "../pdf/model";
 import type { SectionKey, Settings } from "../settings";
@@ -26,10 +26,12 @@ export type Letterhead = {
 export type Checklist = { business: boolean; bank: boolean; letterhead: boolean; tested: boolean };
 export type NextNumber = { docNo: string; seq: number; fy: string };
 
-export type DocStatus = "issued" | "sent" | "accepted" | "rejected" | "converted" | "partially_paid" | "paid" | "cancelled" | "superseded";
+export type DocStatus = "issued" | "sent" | "accepted" | "rejected" | "converted" | "partially_paid" | "paid" | "credited" | "cancelled" | "superseded";
 export type DocRecord = {
   id: string; docType: DocType; docNo: string; fy: string; seq: number; date: string;
   customerId: string | null; customerName: string; subtotal: number; taxTotal: number; grandTotal: number; paid: number;
+  /** Invoices: total of credit notes against it (not cancelled). */
+  credited: number;
   status: DocStatus; pdfPath: string | null; createdAt: string; snapshot?: DocSnapshot;
   dueDate: string | null; cancelReason: string | null; sourceDocId: string | null; revisionOf: string | null;
 };
@@ -62,9 +64,12 @@ export interface Store {
   listItems(includeArchived?: boolean): Promise<Item[]>;
   saveItem(i: Partial<Item> & { id?: string }): Promise<Item>;
   setItemArchived(id: string, archived: boolean): Promise<void>;
+  /** Adds many at once (already validated). All or nothing. Returns how many were added. */
+  importCustomers(rows: Omit<Customer, "id" | "updatedAt">[]): Promise<number>;
+  importItems(rows: Omit<Item, "id" | "updatedAt">[]): Promise<number>;
   getLayout(docType: DocType): Promise<Layout>;
   /** Saves as a new version and makes it active. Old documents keep their own copy. */
-  saveLayout(docType: DocType, layout: Layout): Promise<Layout>;
+  saveLayout(docType: LayoutType, layout: Layout): Promise<Layout>;
   listDrafts(): Promise<DraftRecord[]>;
   getDraft(id: string): Promise<DraftRecord>;
   saveDraft(d: DocDraft): Promise<string>;
@@ -73,7 +78,7 @@ export interface Store {
   issueDocument(snapshot: Omit<DocSnapshot, "schema">): Promise<DocRecord>;
   /** Stores the PDF of an issued document (once). */
   attachPdf(doc: DocRecord, pdf: Uint8Array): Promise<DocRecord>;
-  listDocuments(opts?: { limit?: number; docType?: DocType }): Promise<DocRecord[]>;
+  listDocuments(opts?: { limit?: number; docType?: DocType; sourceDocId?: string }): Promise<DocRecord[]>;
   getDocument(id: string): Promise<DocRecord>;
   documentPdf(doc: DocRecord): Promise<Uint8Array>;
 

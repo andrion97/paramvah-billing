@@ -9,10 +9,11 @@ GST quotations and invoices on your own letterhead, for any small business in In
 
 > The product name "Billing Studio" is a placeholder. Set `NEXT_PUBLIC_APP_NAME` in Vercel to change it.
 
-> **Status: Foundation part 1** (on top of Phases 1–4).
+> **Status: Foundation part 2** (on top of Phases 1–4).
 > - **Phases 1–4:** settings, letterhead, customers, items, quotations and invoices with live preview, numbering, PDFs, custom layouts, History, convert/revise/cancel, payments, dashboard, With/Without GST.
 > - **Foundation part 1:** sign-up and setup wizard, letterhead made from your logo, workspaces, team roles and invite links, a **Print** button everywhere you see a PDF.
-> - **Next:** part 2 (letterhead designs, UPI QR, credit notes, CSV import), part 3 (server PDFs, email/WhatsApp sharing, data export, admin console).
+> - **Foundation part 2:** five letterhead designs with colours from your logo, a UPI “scan to pay” QR on invoices, credit notes, and importing customers and items from Excel or CSV.
+> - **Next:** part 3 (server PDFs, email/WhatsApp sharing, data export, admin console).
 
 ---
 
@@ -34,7 +35,7 @@ You need free accounts on **GitHub**, **Vercel** and **Supabase**. You can sign 
    - creates a private `files` storage bucket.
 
    It's safe to run again.
-4. Run [`supabase/migrations/0002_documents.sql`](supabase/migrations/0002_documents.sql), [`0003_layouts.sql`](supabase/migrations/0003_layouts.sql), [`0004_history_payments.sql`](supabase/migrations/0004_history_payments.sql) and [`0005_workspaces.sql`](supabase/migrations/0005_workspaces.sql), the same way and in that order.
+4. Run [`supabase/migrations/0002_documents.sql`](supabase/migrations/0002_documents.sql), [`0003_layouts.sql`](supabase/migrations/0003_layouts.sql), [`0004_history_payments.sql`](supabase/migrations/0004_history_payments.sql), [`0005_workspaces.sql`](supabase/migrations/0005_workspaces.sql) and [`0006_credit_notes.sql`](supabase/migrations/0006_credit_notes.sql), the same way and in that order.
 5. **Let people sign up.** Go to **Authentication → Sign In / Providers**. Keep **Email** on, turn **Allow new users to sign up** on, and keep **Confirm email** on. Save.
 6. **Tell Supabase your web address** (after step 3, once you know it). Go to **Authentication → URL Configuration**:
    - **Site URL:** `https://<your-app>.vercel.app`
@@ -95,6 +96,28 @@ npm test                     # unit tests (GST, numbering, rupees, dates)
 3. Select everything *inside* the folder (Ctrl+A or Cmd+A) and drag it onto the page. Use Chrome or Edge, which can drag folders.
 4. Type a commit message such as `Phase 3`, choose **Commit directly to the main branch**, then click **Commit changes**. Vercel redeploys by itself.
 5. If the phase has a new file in `supabase/migrations/`, open it in Notepad or TextEdit, copy all of it, then paste it into **Supabase → SQL Editor → New query** and click **Run**.
+
+## Foundation part 2: updating and what to test
+
+### Update (no terminal)
+
+1. **First** run [`supabase/migrations/0006_credit_notes.sql`](supabase/migrations/0006_credit_notes.sql) in **Supabase → SQL Editor** (safe to run again). It adds credit notes and doesn't change any existing document, number or payment.
+2. **Then** upload the changes-only zip to GitHub as usual. (In this order: the new app expects the database change.)
+
+### Test checklist
+
+- [ ] **Letterhead designs:** **Settings → Workspace & logo → Design a letterhead.** The previews use your details and logo. Swatches with a dot are colours from your logo. Pick one and click **Use this design** — it becomes the active letterhead (your uploaded Paramvah letterhead stays in **Settings → Letterhead**; switch back any time).
+- [ ] **UPI QR:** in **Settings → Bank**, enter your UPI ID (e.g. `name@okaxis`) and keep **“Print a scan to pay UPI QR code”** on. Make a test invoice and scan its QR with GPay/PhonePe — it should show your name, the amount and the invoice number. **Don't complete the payment.**
+  - Above ₹1 lakh (the usual UPI limit) the QR leaves the amount for the customer to type.
+  - It needs the **Bank details** section switched on in the invoice layout. Quotations and credit notes don't get a QR.
+- [ ] **Credit note:** in History open an invoice → **Credit note**. Keep only what you're crediting (reduce quantities for returns, or set the rate to the difference for a price correction), give a reason, and issue. Check:
+  - it gets its own number (`CN/26-27/0001`) and says which invoice it's against;
+  - the invoice's **Balance** goes down and History shows the credit note with a minus;
+  - you can't credit more than the invoice total;
+  - cancelling the credit note puts the balance back;
+  - an invoice with credit notes can't be revised or cancelled (cancel its credit notes first).
+- [ ] **Credit note numbering:** **Settings → Numbering** now has a **Credit notes** series (prefix `CN`).
+- [ ] **Import:** **Customers → Import** and **Items → Import**. Try **Download a template**, fill a few rows in Excel and import it; or import a ledger/stock list exported from Tally. You'll see which rows are ready, which already exist (skipped) and which have problems (skipped, with the reason) before anything is added.
 
 ## Foundation part 1: updating and what to test
 

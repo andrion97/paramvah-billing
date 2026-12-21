@@ -71,7 +71,9 @@ test("settings validation", () => {
   const g = validateSection("gst", { enabled: true, rates: "18, 5, 0, 5", defaultRate: "18", codeLabel: "SAC", defaultCode: "9954" });
   assert.deepEqual(g.rates, [0, 5, 18]);
   assert.throws(() => validateSection("gst", { rates: [5], defaultRate: 18 }), /default rate/);
-  assert.throws(() => validateSection("numbering", { quotation: { prefix: "X", pattern: "{PREFIX}/{FY}/{SEQ}" }, invoice: { prefix: "X", pattern: "{PREFIX}/{FY}/{SEQ}" } }), /different/);
+  assert.throws(() => validateSection("numbering", { quotation: { prefix: "X", pattern: "{PREFIX}/{FY}/{SEQ}" }, invoice: { prefix: "X", pattern: "{PREFIX}/{FY}/{SEQ}" } }), /own prefix/);
+  assert.throws(() => validateSection("numbering", { quotation: { prefix: "QT", pattern: "{PREFIX}/{FY}/{SEQ}" }, invoice: { prefix: "INV", pattern: "{PREFIX}/{FY}/{SEQ}" }, credit_note: { prefix: "INV", pattern: "{PREFIX}/{FY}/{SEQ}" } }), /own prefix/);
+  assert.equal(validateSection("numbering", { quotation: { prefix: "QT", pattern: "{PREFIX}/{FY}/{SEQ}" }, invoice: { prefix: "INV", pattern: "{PREFIX}/{FY}/{SEQ}" } }).credit_note.prefix, "CN");
   assert.equal(mergeSettings({ gst: { defaultRate: 5 } }).gst.codeLabel, "HSN/SAC");
   assert.equal(mergeSettings({ gst: { defaultRate: 5 } }).gst.defaultRate, 5);
 });

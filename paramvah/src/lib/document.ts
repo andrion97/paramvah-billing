@@ -9,6 +9,7 @@ import { amountInWords, formatINR, round2 } from "./money";
 import type { DocType } from "./numbering";
 import type { RenderModel } from "./pdf/model";
 import type { Settings } from "./settings";
+import { qrRows, UPI_AMOUNT_LIMIT, upiLink } from "./upi";
 
 export type Party = { name: string; address: string; gstin: string; stateCode: string; phone: string; email: string };
 export type DraftRow = { id: string; itemId?: string | null; cells: Record<string, string> };
@@ -27,7 +28,9 @@ export type DocDraft = {
   /** Charge GST on this document. Missing (older drafts) = yes. Only applies when you're GST-registered. */
   withGst?: boolean;
   /** Set when this draft converts a quotation or revises an invoice. */
-  links?: { sourceDocId?: string; sourceDocNo?: string; revisionOfId?: string; revisionOfNo?: string; revisionOfDate?: string };
+  links?: { sourceDocId?: string; sourceDocNo?: string; revisionOfId?: string; revisionOfNo?: string; revisionOfDate?: string; sourceDocDate?: string };
+  /** Credit notes only: why the credit is given (printed on the note). */
+  reason?: string;
 };
 
 /** Whether GST is charged on this document: registered (regular) AND GST on in Settings AND switched on for this document. */
@@ -52,7 +55,7 @@ export function blankRow(layout: Layout, s: SettingsForDoc): DraftRow {
 
 export function newDraft(docType: DocType, settings: Settings, layout: Layout): DocDraft {
   const date = todayIso();
-  const days = docType === "quotation" ? settings.terms.quotationValidityDays : settings.terms.invoiceDueDays;
+  const days = docType === "quotation" ? settings.terms.quotationValidityDays : docType === "invoice" ? settings.terms.invoiceDueDays : 0;
   return {
     draftId: null,
     docType,
@@ -64,7 +67,7 @@ export function newDraft(docType: DocType, settings: Settings, layout: Layout): 
     placeOfSupply: settings.business.stateCode,
     header: Object.fromEntries(layout.headerFields.map((f) => [f.id, ""])),
     rows: [blankRow(layout, settings)],
-    sectionText: { terms: docType === "quotation" ? settings.terms.quotation : settings.terms.invoice, notes: "" },
+    sectionText: { terms: docType === "quotation" ? settings.terms.quotation : docType === "invoice" ? settings.terms.invoice : "", notes: "" },
     withGst: true,
   };
 }
@@ -143,12 +146,19 @@ export function validateForIssue(d: DocDraft, layout: Layout, s: SettingsForDoc,
     if (c.taxEnabled && layout.gstColumn && !s.gst.rates.includes(r.gstRate)) errs.push(`Row ${n}: GST ${r.gstRate}% is not one of your rates (Settings → GST).`);
   }
   if (c.grandTotal < 0) errs.push("The total can't be negative.");
+  if (d.docType === "credit_note") {
+    if (!d.links?.sourceDocId) errs.push("A credit note must be made from an invoice (History → open the invoice → Credit note).");
+    if (!d.reason?.trim()) errs.push("Give a reason for the credit note (for example: goods returned, rate corrected).");
+    if (c.grandTotal <= 0) errs.push("The credit amount must be more than zero.");
+    if (d.links?.sourceDocDate && isIsoDate(d.date) && d.date < d.links.sourceDocDate) errs.push("The credit note date can't be before the invoice date.");
+  }
   return errs.slice(0, 8);
 }
 
 const fmtNumber = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 3 }).format(n);
 
 export function docTitle(docType: DocType, s: SettingsForDoc, layout?: Layout, withGst = true): string {
+  if (docType === "credit_note") return "CREDIT NOTE";
   if (layout?.title?.trim()) return layout.title.trim().toUpperCase();
   if (docType === "quotation") return "QUOTATION";
   if (s.gst.enabled && s.gst.registrationType === "regular") return withGst ? "TAX INVOICE" : "INVOICE";
@@ -176,16 +186,20 @@ export function buildRenderModel(opts: {
   }
 
   const meta: [string, string][] = [
-    [L.number || (d.docType === "quotation" ? "Quotation No." : "Invoice No."), docNo],
+    [d.docType === "credit_note" ? "Credit note No." : L.number || (d.docType === "quotation" ? "Quotation No." : "Invoice No."), docNo],
     [L.date || "Date", dmy(d.date)],
   ];
   if (d.dueDate) meta.push([L.due || (d.docType === "quotation" ? "Valid until" : "Due date"), dmy(d.dueDate)]);
-  if (taxCols || d.docType === "invoice") meta.push([L.placeOfSupply || "Place of supply", `${d.placeOfSupply} – ${stateName(d.placeOfSupply)}`]);
+  if (taxCols || d.docType !== "quotation") meta.push([L.placeOfSupply || "Place of supply", `${d.placeOfSupply} – ${stateName(d.placeOfSupply)}`]);
   for (const f of layout.headerFields) {
     const v = (d.header[f.id] ?? "").trim();
     if (v) meta.push([f.label, f.type === "date" ? dmy(v) : v]);
   }
-  if (d.links?.sourceDocNo) meta.push(["Quotation ref.", d.links.sourceDocNo]);
+  if (d.docType === "credit_note") {
+    if (d.links?.sourceDocNo) meta.push(["Against invoice", d.links.sourceDocNo]);
+    if (d.links?.sourceDocDate) meta.push(["Invoice date", dmy(d.links.sourceDocDate)]);
+    if (d.reason?.trim()) meta.push(["Reason", d.reason.trim()]);
+  } else if (d.links?.sourceDocNo) meta.push(["Quotation ref.", d.links.sourceDocNo]);
   if (d.links?.revisionOfNo) meta.push(["Replaces", `${d.links.revisionOfNo}${d.links.revisionOfDate ? ` (${dmy(d.links.revisionOfDate)})` : ""}`]);
 
   const rows = c.rows.map((r, i) => {
@@ -216,7 +230,16 @@ export function buildRenderModel(opts: {
   }
   if (c.roundOff !== 0) totals.push(["Round off", formatINR(c.roundOff)]);
   if (totals.length === 1) totals.length = 0; // no tax and no round-off: just the one total line below
-  totals.push([d.docType === "quotation" ? "Total amount" : "Grand total", formatINR(c.grandTotal), true]);
+  totals.push([d.docType === "quotation" ? "Total amount" : d.docType === "credit_note" ? "Credit amount" : "Grand total", formatINR(c.grandTotal), true]);
+
+  // UPI "scan to pay" QR on invoices, with the amount and invoice number filled in for the customer.
+  const wantQr = d.docType === "invoice" && !!s.bank.upiId && s.bank.showUpiQr === true && c.grandTotal > 0;
+  // Most UPI apps cap a payment at ₹1 lakh, so above that the amount is left for the customer to enter.
+  const qrAmount = c.grandTotal <= UPI_AMOUNT_LIMIT ? c.grandTotal : 0;
+  const payQr: RenderModel["payQr"] = wantQr ? {
+    rows: qrRows(upiLink({ vpa: s.bank.upiId, payee: s.bank.accountName || s.business.legalName || s.business.tradeName, amount: qrAmount, note: /[A-Za-z0-9]/.test(opts.docNo) ? `Invoice ${opts.docNo}` : "Invoice" })),
+    caption: qrAmount ? ["Scan to pay with any UPI app", formatINR(qrAmount)] : ["Scan to pay with any UPI app", "Enter the amount in the app"],
+  } : undefined;
 
   const sections: RenderModel["sections"] = [];
   for (const sec of layout.sections) {
@@ -225,9 +248,11 @@ export function buildRenderModel(opts: {
       // placed where it sits in the section order
       sections.push({ title: sec.title, text: "", signature: { forLine: `For ${s.business.legalName || s.business.tradeName}`, name: s.business.signatoryName, title: s.business.signatoryTitle } });
     } else if (sec.kind === "bank") {
+      if (d.docType === "credit_note") continue;
       const b = s.bank;
-      if (!b.accountNumber) continue;
-      sections.push({ title: sec.title, text: [
+      if (!b.accountNumber && !(b.upiId && wantQr)) continue;
+      if (!b.accountNumber) { sections.push({ title: "Pay by UPI", text: `UPI: ${b.upiId}`, kind: "bank" }); continue; }
+      sections.push({ title: sec.title, kind: "bank", text: [
         `Account name: ${b.accountName}`, `Account no.: ${b.accountNumber}`,
         `IFSC: ${b.ifsc}${b.bankName ? `   Bank: ${b.bankName}` : ""}${b.branch ? `, ${b.branch}` : ""}`,
         b.upiId ? `UPI: ${b.upiId}` : "",
@@ -243,7 +268,7 @@ export function buildRenderModel(opts: {
 
   // Registered but this document is without GST: say so clearly on paper.
   if (!c.taxEnabled && s.gst.enabled && s.gst.registrationType === "regular") {
-    sections.unshift({ title: "GST", text: d.docType === "quotation" ? "Prices are exclusive of GST. GST will be charged extra as applicable." : "GST not charged on this invoice." });
+    sections.unshift({ title: "GST", text: d.docType === "quotation" ? "Prices are exclusive of GST. GST will be charged extra as applicable." : d.docType === "credit_note" ? "No GST is adjusted by this credit note." : "GST not charged on this invoice." });
   }
 
   return {
@@ -256,6 +281,7 @@ export function buildRenderModel(opts: {
     totals,
     amountWords: amountInWords(c.grandTotal),
     sections,
+    payQr: sections.some((x) => x.kind === "bank") ? payQr : undefined,
     watermark: opts.watermark,
   };
 }
@@ -316,21 +342,23 @@ function mapRows(rows: DraftRow[], from: Layout, to: Layout): DraftRow[] {
   });
 }
 
-export type DraftMode = "duplicate" | "convert" | "revise";
+export type DraftMode = "duplicate" | "convert" | "revise" | "credit";
 
 /**
  * duplicate: same type, today's date, no links.
  * convert:   quotation → invoice, linked to the quotation (it becomes “converted” when the invoice is issued).
  * revise:    invoice → new invoice that replaces it (the old one becomes “superseded”).
+ * credit:    invoice → credit note against it, same customer and items (edit quantities or rates to what is being credited).
  */
 export function draftFromDocument(mode: DraftMode, snap: DocSnapshot, docId: string, docNo: string, layout: Layout, settings: Settings): DocDraft {
   const src = snap.draft;
-  const docType: DocType = mode === "convert" ? "invoice" : src.docType;
+  const docType: DocType = mode === "convert" ? "invoice" : mode === "credit" ? "credit_note" : src.docType;
   const fresh = newDraft(docType, settings, layout);
   const header: Record<string, string> = { ...fresh.header };
   for (const f of layout.headerFields) if (src.header[f.id] !== undefined) header[f.id] = src.header[f.id];
   const sectionText = { ...src.sectionText };
   if (mode === "convert") sectionText.terms = settings.terms.invoice;
+  if (mode === "credit") { sectionText.terms = ""; sectionText.notes = ""; }
   return {
     ...fresh,
     date: mode === "revise" ? src.date : fresh.date,
@@ -344,6 +372,7 @@ export function draftFromDocument(mode: DraftMode, snap: DocSnapshot, docId: str
     sectionText,
     withGst: src.withGst !== false,
     links: mode === "convert" ? { sourceDocId: docId, sourceDocNo: docNo }
+      : mode === "credit" ? { sourceDocId: docId, sourceDocNo: docNo, sourceDocDate: src.date }
       : mode === "revise" ? { revisionOfId: docId, revisionOfNo: docNo, revisionOfDate: src.date } : undefined,
   };
 }

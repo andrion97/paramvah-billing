@@ -1,19 +1,21 @@
 import { isValidGstin, isValidIfsc, isValidPan, panFromGstin, stateName } from "./gst";
-import { validateSeries, type DocType, type SeriesConfig } from "./numbering";
+import { isDesign, type DesignId } from "./pdf/designs";
+import { isValidVpa } from "./upi";
+import { DOC_TYPES, validateSeries, type DocType, type SeriesConfig } from "./numbering";
 
 export type Business = {
   legalName: string; tradeName: string; addressLine1: string; addressLine2: string; city: string; pin: string;
   stateCode: string; phone: string; email: string; website: string; gstin: string; pan: string;
   signatoryName: string; signatoryTitle: string;
 };
-export type Bank = { accountName: string; accountNumber: string; ifsc: string; bankName: string; branch: string; upiId: string };
+export type Bank = { accountName: string; accountNumber: string; ifsc: string; bankName: string; branch: string; upiId: string; /** Print a "scan to pay" UPI QR on invoices. */ showUpiQr?: boolean };
 export type Gst = {
   enabled: boolean; registrationType: "regular" | "composition" | "unregistered"; rates: number[]; defaultRate: number;
   codeLabel: "HSN" | "SAC" | "HSN/SAC"; defaultCode: string; roundOff: boolean;
 };
 export type Numbering = Record<DocType, SeriesConfig>;
 export type Terms = { quotation: string; invoice: string; quotationValidityDays: number; invoiceDueDays: number };
-export type Appearance = { accentColor: string; darkColor: string; logoPath?: string };
+export type Appearance = { accentColor: string; darkColor: string; logoPath?: string; letterheadDesign?: DesignId };
 
 export type Settings = {
   business: Business; bank: Bank; gst: Gst; numbering: Numbering; terms: Terms; appearance: Appearance;
@@ -27,11 +29,12 @@ export function defaultSettings(): Settings {
       legalName: "", tradeName: "", addressLine1: "", addressLine2: "", city: "", pin: "", stateCode: "",
       phone: "", email: "", website: "", gstin: "", pan: "", signatoryName: "", signatoryTitle: "Authorised Signatory",
     },
-    bank: { accountName: "", accountNumber: "", ifsc: "", bankName: "", branch: "", upiId: "" },
+    bank: { accountName: "", accountNumber: "", ifsc: "", bankName: "", branch: "", upiId: "", showUpiQr: true },
     gst: { enabled: true, registrationType: "regular", rates: [0, 5, 18, 40], defaultRate: 18, codeLabel: "HSN/SAC", defaultCode: "", roundOff: true },
     numbering: {
       quotation: { prefix: "QT", pattern: "{PREFIX}/{FY}/{SEQ}", padding: 4 },
       invoice: { prefix: "INV", pattern: "{PREFIX}/{FY}/{SEQ}", padding: 4 },
+      credit_note: { prefix: "CN", pattern: "{PREFIX}/{FY}/{SEQ}", padding: 4 },
     },
     terms: {
       quotation:
@@ -53,7 +56,7 @@ export function demoSettings(): Settings {
     email: "hello@northwind.example", website: "northwind.example", gstin: "29AAACN1234F1ZT", pan: "AAACN1234F",
     signatoryName: "A. Demo", signatoryTitle: "Proprietor",
   };
-  s.bank = { accountName: "Northwind Builders", accountNumber: "000123456789", ifsc: "DEMO0001234", bankName: "Demo Bank", branch: "Indiranagar", upiId: "northwind@demo" };
+  s.bank = { accountName: "Northwind Builders", accountNumber: "000123456789", ifsc: "DEMO0001234", bankName: "Demo Bank", branch: "Indiranagar", upiId: "northwind@demo", showUpiQr: true };
   s.gst = { ...s.gst, codeLabel: "SAC", defaultCode: "9954" };
   s.appearance = { accentColor: "#1F4E9C", darkColor: "#1E2A3A", logoPath: "" };
   return s;
@@ -93,12 +96,14 @@ export function validateSection<K extends SectionKey>(section: K, raw: unknown, 
     return o as unknown as Settings[K];
   }
   if (section === "bank") {
-    const o = {} as Record<string, string>;
-    for (const k of Object.keys(base.bank)) o[k] = clean(v[k], 120);
-    o.ifsc = o.ifsc.toUpperCase();
-    o.accountNumber = o.accountNumber.replace(/\s/g, "");
-    if (o.ifsc && !isValidIfsc(o.ifsc)) throw new Error("IFSC should look like SBIN0001234 (11 characters).");
-    if (o.accountNumber && !/^\d{6,20}$/.test(o.accountNumber)) throw new Error("Account number should be 6–20 digits.");
+    const o = {} as Record<string, string | boolean>;
+    for (const k of Object.keys(base.bank)) if (k !== "showUpiQr") o[k] = clean(v[k], 120);
+    o.showUpiQr = v.showUpiQr !== false;
+    o.ifsc = String(o.ifsc).toUpperCase();
+    o.accountNumber = String(o.accountNumber).replace(/\s/g, "");
+    if (o.upiId && !isValidVpa(String(o.upiId))) throw new Error("UPI ID should look like name@bank.");
+    if (o.ifsc && !isValidIfsc(String(o.ifsc))) throw new Error("IFSC should look like SBIN0001234 (11 characters).");
+    if (o.accountNumber && !/^\d{6,20}$/.test(String(o.accountNumber))) throw new Error("Account number should be 6–20 digits.");
     return o as unknown as Settings[K];
   }
   if (section === "gst") {
@@ -115,12 +120,13 @@ export function validateSection<K extends SectionKey>(section: K, raw: unknown, 
   }
   if (section === "numbering") {
     const out = {} as Numbering;
-    for (const t of ["quotation", "invoice"] as DocType[]) {
-      const s = (v[t] ?? {}) as Record<string, unknown>;
+    for (const t of DOC_TYPES) {
+      const s = (v[t] ?? base.numbering[t]) as Record<string, unknown>;
       out[t] = { prefix: clean(s.prefix, 8).toUpperCase(), pattern: clean(s.pattern, 40) || base.numbering[t].pattern, padding: Number(s.padding) || 4 };
       validateSeries(t, out[t]);
     }
-    if (out.quotation.prefix && out.quotation.prefix === out.invoice.prefix) throw new Error("Quotations and invoices need different prefixes.");
+    const prefixes = DOC_TYPES.map((t) => out[t].prefix).filter(Boolean);
+    if (new Set(prefixes).size !== prefixes.length) throw new Error("Quotations, invoices and credit notes each need their own prefix.");
     return out as Settings[K];
   }
   if (section === "terms") {
@@ -131,7 +137,7 @@ export function validateSection<K extends SectionKey>(section: K, raw: unknown, 
     const hex = (x: unknown, d: string) => (/^#[0-9a-fA-F]{6}$/.test(String(x)) ? String(x) : d);
     const logo = String(v.logoPath ?? "");
     if (logo && !/^[0-9a-f-]{36}\/brand\/[\w.-]+$|^demo-/.test(logo)) throw new Error("Invalid logo file.");
-    return { accentColor: hex(v.accentColor, base.appearance.accentColor), darkColor: hex(v.darkColor, base.appearance.darkColor), logoPath: logo } as Settings[K];
+    return { accentColor: hex(v.accentColor, base.appearance.accentColor), darkColor: hex(v.darkColor, base.appearance.darkColor), logoPath: logo, letterheadDesign: isDesign(v.letterheadDesign) ? v.letterheadDesign : "classic" } as Settings[K];
   }
   throw new Error("Unknown settings section.");
 }

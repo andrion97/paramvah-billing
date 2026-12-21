@@ -1,5 +1,5 @@
 "use client";
-import { Download, FileText, Filter, Printer, ReceiptText, Search, X } from "lucide-react";
+import { Download, FileMinus, FileText, Filter, Printer, ReceiptText, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { dmy } from "@/lib/dates";
@@ -18,6 +18,7 @@ const STATUS_FILTERS: [string, string, (d: DocRecord) => boolean][] = [
   ["unpaid", "Unpaid invoices", (d) => d.docType === "invoice" && isLive(d) && balanceOf(d) > 0],
   ["overdue", "Overdue", (d) => isOverdue(d)],
   ["paid", "Paid", (d) => d.status === "paid"],
+  ["credited", "Credited invoices", (d) => d.docType === "invoice" && (d.credited ?? 0) > 0],
   ["open", "Open quotations", (d) => d.docType === "quotation" && ["issued", "sent", "accepted"].includes(d.status)],
   ["converted", "Invoiced quotations", (d) => d.status === "converted"],
   ["cancelled", "Cancelled", (d) => d.status === "cancelled"],
@@ -30,7 +31,7 @@ export function HistoryPage() {
   const { busy, run } = useAction();
   const [docs, setDocs] = useState<DocRecord[] | null>(null);
   const [q, setQ] = useState("");
-  const [type, setType] = useState<"all" | "quotation" | "invoice">("all");
+  const [type, setType] = useState<"all" | "quotation" | "invoice" | "credit_note">("all");
   const [status, setStatus] = useState("all");
   const [fy, setFy] = useState("all");
   const [from, setFrom] = useState("");
@@ -46,7 +47,7 @@ export function HistoryPage() {
     const st = p.get("status"), ty = p.get("type");
     const t = setTimeout(() => {
       if (st && STATUS_FILTERS.some((f) => f[0] === st)) setStatus(st);
-      if (ty === "quotation" || ty === "invoice") setType(ty);
+      if (ty === "quotation" || ty === "invoice" || ty === "credit_note") setType(ty);
     }, 0);
     return () => clearTimeout(t);
   }, []);
@@ -64,6 +65,7 @@ export function HistoryPage() {
     const live = filtered.filter(isLive);
     return { invoiced: live.filter((d) => d.docType === "invoice").reduce((a, d) => a + d.grandTotal, 0),
       quoted: live.filter((d) => d.docType === "quotation").reduce((a, d) => a + d.grandTotal, 0),
+      credited: live.filter((d) => d.docType === "credit_note").reduce((a, d) => a + d.grandTotal, 0),
       paid: live.filter((d) => d.docType === "invoice").reduce((a, d) => a + d.paid, 0),
       balance: live.filter((d) => d.docType === "invoice").reduce((a, d) => a + balanceOf(d), 0) };
   }, [filtered]);
@@ -91,7 +93,7 @@ export function HistoryPage() {
               <input className="input pl-9!" placeholder="Number, customer or amount" aria-label="Search documents" value={q} onChange={(e) => { setQ(e.target.value); setShown(PAGE); }} />
             </label>
             <div className="inline-flex rounded-[10px] bg-[#ececf0] p-[3px]">
-              {([["all", "All"], ["quotation", "Quotations"], ["invoice", "Invoices"]] as const).map(([v, l]) => (
+              {([["all", "All"], ["quotation", "Quotations"], ["invoice", "Invoices"], ["credit_note", "Credit notes"]] as const).map(([v, l]) => (
                 <button key={v} type="button" onClick={() => { setType(v); setShown(PAGE); }} className={`rounded-lg px-3 py-1.5 font-semibold ${type === v ? "bg-white text-ink shadow-sm" : "text-muted"}`}>{l}</button>
               ))}
             </div>
@@ -107,9 +109,10 @@ export function HistoryPage() {
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-line pt-3 text-[13px]">
             <span className="text-muted"><Filter className="mr-1 inline size-3.5" />{filtered.length} shown</span>
-            {type !== "quotation" ? <span>Invoiced <b className="tabular-nums">{formatINR(sums.invoiced)}</b></span> : null}
-            {type !== "invoice" ? <span>Quoted <b className="tabular-nums">{formatINR(sums.quoted)}</b></span> : null}
-            {type !== "quotation" ? <><span>Received <b className="tabular-nums">{formatINR(sums.paid)}</b></span>
+            {type === "all" || type === "invoice" ? <span>Invoiced <b className="tabular-nums">{formatINR(sums.invoiced)}</b></span> : null}
+            {(type === "all" || type === "credit_note") && sums.credited ? <span>Credit notes <b className="tabular-nums">{formatINR(sums.credited)}</b></span> : null}
+            {type === "all" || type === "quotation" ? <span>Quoted <b className="tabular-nums">{formatINR(sums.quoted)}</b></span> : null}
+            {type === "all" || type === "invoice" ? <><span>Received <b className="tabular-nums">{formatINR(sums.paid)}</b></span>
             <span>Balance <b className="tabular-nums text-accent">{formatINR(sums.balance)}</b></span></> : null}
             <span className="flex-1" />
             {anyFilter ? <button type="button" onClick={clear} className="inline-flex items-center gap-1 font-semibold text-accent"><X className="size-3.5" />Clear filters</button> : null}
@@ -134,15 +137,15 @@ export function HistoryPage() {
                   <div key={d.id} role="button" tabIndex={0} onClick={() => setOpen(d)} onKeyDown={(e) => { if (e.key === "Enter") setOpen(d); }}
                     className={`grid cursor-pointer grid-cols-[1fr_auto] items-center gap-x-3 gap-y-0.5 border-t border-line px-5 py-3 first:border-t-0 hover:bg-[#fafafb] lg:grid-cols-[150px_96px_1fr_100px_130px_120px_80px] ${!isLive(d) ? "text-muted" : ""}`}>
                     <div className="flex items-center gap-2 font-semibold">
-                      {d.docType === "invoice" ? <ReceiptText className="size-4 shrink-0 text-accent" /> : <FileText className="size-4 shrink-0 text-[#24406b]" />}
+                      {d.docType === "invoice" ? <ReceiptText className="size-4 shrink-0 text-accent" /> : d.docType === "credit_note" ? <FileMinus className="size-4 shrink-0 text-[#a86400]" /> : <FileText className="size-4 shrink-0 text-[#24406b]" />}
                       <span className={d.status === "cancelled" ? "line-through" : ""}>{d.docNo}</span>
                     </div>
                     <span className="text-right text-[13px] tabular-nums lg:text-left">{dmy(d.date)}</span>
                     <span className="truncate text-[13px] lg:text-sm">{d.customerName}</span>
                     <span className="justify-self-end lg:justify-self-start"><StatusPill d={d} /></span>
-                    <span className="hidden text-right font-semibold tabular-nums lg:block">{formatINR(d.grandTotal)}</span>
+                    <span className="hidden text-right font-semibold tabular-nums lg:block">{d.docType === "credit_note" ? "− " : ""}{formatINR(d.grandTotal)}</span>
                     <span className="text-right text-[13px] tabular-nums lg:text-sm">
-                      <span className="font-semibold lg:hidden">{formatINR(d.grandTotal)}</span>
+                      <span className="font-semibold lg:hidden">{d.docType === "credit_note" ? "− " : ""}{formatINR(d.grandTotal)}</span>
                       <span className="hidden lg:inline">{d.docType === "invoice" && isLive(d) ? formatINR(balanceOf(d)) : "—"}</span>
                     </span>
                     <span className="hidden justify-self-end lg:flex" onClick={(e) => e.stopPropagation()}>

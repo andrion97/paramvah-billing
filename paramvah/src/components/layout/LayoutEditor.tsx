@@ -6,7 +6,7 @@ import {
   defaultLayout, dependentsOf, formulaColumns, isNumeric, LIMITS, newColumn, newHeaderField, newSection, removeColumn, TYPE_LABEL, validateLayout,
   type Column, type ColumnType, type Formula, type HeaderField, type Layout, type Section, type SectionKind,
 } from "@/lib/layout";
-import type { DocType } from "@/lib/numbering";
+import type { LayoutType } from "@/lib/numbering";
 import { A4, DEFAULT_MARGINS } from "@/lib/pdf/model";
 import type { Letterhead } from "@/lib/store/types";
 import { LivePreview } from "../editor/LivePreview";
@@ -28,11 +28,11 @@ const ROLE_NOTE: Record<string, string> = {
   amount: "Usually quantity × rate.",
 };
 const ADDABLE: ColumnType[] = ["text", "number", "currency", "percentage", "date", "dropdown", "calculated"];
-const OTHER: Record<DocType, DocType> = { quotation: "invoice", invoice: "quotation" };
+const OTHER: Record<LayoutType, LayoutType> = { quotation: "invoice", invoice: "quotation" };
 
 type Pending = { title: string; body: string; confirm: string; run: () => void } | null;
 
-export function LayoutEditor({ docType, onDirtyChange }: { docType: DocType; onDirtyChange?: (dirty: boolean) => void }) {
+export function LayoutEditor({ docType, onDirtyChange }: { docType: LayoutType; onDirtyChange?: (dirty: boolean) => void }) {
   const { store, settings } = useStore();
   const toast = useToast();
   const { busy, run } = useAction();

@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GST_STATES } from "@/lib/gst";
-import { PATTERNS, formatDocNo, type DocType } from "@/lib/numbering";
+import { DOC_TYPES, PATTERNS, formatDocNo, type DocType } from "@/lib/numbering";
 import { fyOf, todayIso } from "@/lib/dates";
 import type { SectionKey, Settings as SettingsT } from "@/lib/settings";
 import { PageBody, PageHeader } from "../Shell";
@@ -126,7 +126,7 @@ function BusinessForm({ s }: { s: SettingsT }) {
 
 function BankForm({ s }: { s: SettingsT }) {
   const f = useSection("bank", s.bank);
-  const row = (k: keyof SettingsT["bank"], label: string, o: Partial<Parameters<typeof T>[0]> = {}) => (
+  const row = (k: Exclude<keyof SettingsT["bank"], "showUpiQr">, label: string, o: Partial<Parameters<typeof T>[0]> = {}) => (
     <Field label={label}>{(id) => <T id={id} value={f.v[k]} onChange={(x) => f.set(k, x)} {...o} />}</Field>
   );
   return (
@@ -134,6 +134,10 @@ function BankForm({ s }: { s: SettingsT }) {
       {row("accountName", "Account name")}{row("accountNumber", "Account number", { inputMode: "numeric" })}
       {row("ifsc", "IFSC", { upper: true, placeholder: "e.g. SBIN0001234" })}{row("bankName", "Bank name")}
       {row("branch", "Branch")}{row("upiId", "UPI ID (optional)", { placeholder: "name@bank" })}
+      <div className="sm:col-span-2">
+        <Toggle checked={f.v.showUpiQr !== false} onChange={(x) => f.set("showUpiQr", x)} label="Print a “scan to pay” UPI QR code on invoices" />
+        <p className="help mt-1">Customers scan it with any UPI app (GPay, PhonePe, Paytm, BHIM); the invoice amount and number are filled in for them. Needs a UPI ID above and the bank details section turned on in the invoice layout.</p>
+      </div>
     </FormCard>
   );
 }
@@ -170,19 +174,19 @@ function NumberingForm({ s }: { s: SettingsT }) {
   const { store } = useStore();
   const f = useSection("numbering", s.numbering);
   const { busy, run } = useAction();
-  const [next, setNext] = useState<Record<DocType, string>>({ quotation: "", invoice: "" });
-  const [startAt, setStartAt] = useState<Record<DocType, string>>({ quotation: "", invoice: "" });
+  const [next, setNext] = useState<Record<DocType, string>>({ quotation: "", invoice: "", credit_note: "" });
+  const [startAt, setStartAt] = useState<Record<DocType, string>>({ quotation: "", invoice: "", credit_note: "" });
   const fy = fyOf(todayIso());
 
   useEffect(() => {
-    (["quotation", "invoice"] as DocType[]).forEach((t) =>
+    DOC_TYPES.forEach((t) =>
       store.nextNumber(t, todayIso()).then((r) => setNext((x) => ({ ...x, [t]: r.docNo }))).catch(() => setNext((x) => ({ ...x, [t]: "—" }))));
   }, [store, s.numbering]);
 
   const block = (t: DocType, label: string) => {
     const cfg = f.v[t];
     const sample = formatDocNo(cfg, fy, 1);
-    const tooLong = t === "invoice" && formatDocNo(cfg, fy, 9999).length > 16;
+    const tooLong = t !== "quotation" && formatDocNo(cfg, fy, 9999).length > 16;
     const upd = (k: string, val: unknown) => f.setV((x) => ({ ...x, [t]: { ...x[t], [k]: val } }));
     return (
       <section className="card" key={t}>
@@ -198,7 +202,7 @@ function NumberingForm({ s }: { s: SettingsT }) {
             <select id={id} className="input" value={cfg.padding} onChange={(e) => upd("padding", Number(e.target.value))}>
               {[3, 4, 5].map((n) => <option key={n} value={n}>{n} ({"1".padStart(n, "0")})</option>)}
             </select>)}</Field>
-          <Field label="Looks like" error={tooLong ? "Too long: GST allows 16 characters for invoice numbers." : undefined}>{() => (
+          <Field label="Looks like" error={tooLong ? "Too long: GST allows 16 characters for invoice and credit note numbers." : undefined}>{() => (
             <div><span className="inline-block rounded-lg border border-line bg-[#f6f6f8] px-2.5 py-1.5 font-mono">{sample}</span></div>)}</Field>
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-line pt-3.5">
@@ -218,8 +222,8 @@ function NumberingForm({ s }: { s: SettingsT }) {
   };
   return (
     <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void f.save(); }}>
-      {block("quotation", "Quotations")}{block("invoice", "Invoices")}
-      <div className="rounded-lg bg-[#eef3fb] px-3.5 py-3 text-[13px] text-[#24406b]">Invoice numbers must be unique in the financial year and at most 16 characters (GST rule 46). The database enforces uniqueness.</div>
+      {block("quotation", "Quotations")}{block("invoice", "Invoices")}{block("credit_note", "Credit notes")}
+      <div className="rounded-lg bg-[#eef3fb] px-3.5 py-3 text-[13px] text-[#24406b]">Invoice and credit note numbers must be unique in the financial year and at most 16 characters (GST rules 46 and 53). The database enforces uniqueness.</div>
       <div className="flex justify-end"><Button type="submit" variant="primary" loading={f.saving} busyText="Saving…">Save formats</Button></div>
     </form>
   );

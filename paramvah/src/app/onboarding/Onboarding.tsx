@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, ImagePlus, Loader2, LogOut, Sparkles } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ColourPicker, DesignGallery } from "@/components/letterhead/DesignGallery";
 import { PdfPreview } from "@/components/pdf/PdfPreview";
 import { useQueryParam } from "@/components/auth/useQuery";
 import { createWorkspace, myWorkspaces, rememberWorkspace } from "@/lib/account";
@@ -15,7 +16,6 @@ import { createLiveStore } from "@/lib/store/live";
 import { getSupabase } from "@/lib/supabase/client";
 
 const STEPS = ["Business", "Brand", "Documents", "Review"];
-const PRESETS = ["#1F4E9C", "#B3080B", "#0B6E4F", "#6A2C91", "#C2410C", "#2B2B2E"];
 
 export function Onboarding() {
   const router = useRouter();
@@ -71,7 +71,7 @@ export function Onboarding() {
     let cancelled = false;
     (async () => {
       const [{ buildLetterhead }, { renderPdf }, { sampleModel }] = await Promise.all([import("@/lib/pdf/builder"), import("@/lib/pdf/render"), import("@/lib/pdf/sample")]);
-      const lh = await buildLetterhead({ business: { ...b, legalName: b.legalName || b.tradeName }, accent: s.appearance.accentColor, dark: s.appearance.darkColor, logoPng: logo?.png, fonts: await loadFonts() });
+      const lh = await buildLetterhead({ business: { ...b, legalName: b.legalName || b.tradeName }, accent: s.appearance.accentColor, dark: s.appearance.darkColor, design: s.appearance.letterheadDesign, logoPng: logo?.png, fonts: await loadFonts() });
       const pdf = await renderPdf({ model: { ...sampleModel({ ...s, business: { ...b, legalName: b.legalName || b.tradeName } }, 6), title: s.gst.registrationType === "regular" ? "TAX INVOICE (SAMPLE)" : "INVOICE (SAMPLE)" }, page: A4, margins: lh.margins, letterhead: lh.pdf });
       if (!cancelled) setPreview(pdf);
     })().catch((e) => { if (!cancelled) setError(`Preview failed: ${(e as Error).message}`); });
@@ -109,7 +109,7 @@ export function Onboarding() {
       }
       if (!(await store.listLetterheads()).length) {
         const { buildLetterhead } = await import("@/lib/pdf/builder");
-        const lh = await buildLetterhead({ business, accent: settings.appearance.accentColor, dark: settings.appearance.darkColor, logoPng: logo?.png, fonts: await loadFonts() });
+        const lh = await buildLetterhead({ business, accent: settings.appearance.accentColor, dark: settings.appearance.darkColor, design: settings.appearance.letterheadDesign, logoPng: logo?.png, fonts: await loadFonts() });
         await store.addLetterhead({ label: "Letterhead (made from your logo)", sourceType: "builder", pdf: lh.pdf, page: A4, margins: lh.margins, makeActive: true });
       }
       rememberWorkspace(id);
@@ -180,7 +180,7 @@ export function Onboarding() {
           ) : step === 1 ? (
             <>
               <h1 className="text-lg font-bold">Your brand</h1>
-              <p className="mb-4 text-[13px] text-muted">Add your logo and we&apos;ll design a letterhead from it. No logo? Skip this — your name is used instead.</p>
+              <p className="mb-4 text-[13px] text-muted">Add your logo, choose a colour and a letterhead design. No logo? Your name is used instead.</p>
               <div className="flex flex-wrap items-center gap-4">
                 <button type="button" onClick={() => fileRef.current?.click()}
                   className="grid size-32 place-items-center overflow-hidden rounded-2xl border-2 border-dashed border-[#c9c9d2] bg-white hover:border-[#1F4E9C]">
@@ -190,17 +190,14 @@ export function Onboarding() {
                 <input ref={fileRef} type="file" hidden accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => pickLogo(e.target.files?.[0])} />
                 <div className="min-w-56 flex-1">
                   <span className="label">Brand colour</span>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {[...new Set([...(logo?.colors ?? []), ...PRESETS])].slice(0, 8).map((c) => (
-                      <button key={c} type="button" aria-label={`Use colour ${c}`} onClick={() => setS((x) => ({ ...x, appearance: { ...x.appearance, accentColor: c } }))}
-                        className={`size-8 rounded-lg border-2 border-white ${s.appearance.accentColor === c ? "ring-2 ring-ink" : "ring-1 ring-line"}`} style={{ background: c }} />
-                    ))}
-                    <input type="color" aria-label="Pick any colour" value={s.appearance.accentColor} onChange={(e) => setS((x) => ({ ...x, appearance: { ...x.appearance, accentColor: e.target.value.toUpperCase() } }))} className="h-8 w-10 cursor-pointer border-0 bg-transparent p-0" />
-                  </div>
+                  <div className="mt-2"><ColourPicker value={s.appearance.accentColor} logoColours={logo?.colors ?? []} onChange={(c) => setS((x) => ({ ...x, appearance: { ...x.appearance, accentColor: c } }))} /></div>
                   {logo?.colors.length ? <p className="help mt-2"><Sparkles className="mr-1 inline size-3.5" />The first colours come from your logo.</p> : null}
                 </div>
               </div>
               <p className="help mt-4">PNG, JPG, WebP or SVG up to 5 MB. Already have a letterhead PDF? You can upload it later in Settings → Letterhead.</p>
+              <h2 className="mt-6 mb-2 text-[15px] font-semibold">Letterhead design</h2>
+              <DesignGallery business={{ ...b, legalName: b.legalName || b.tradeName }} logoPng={logo?.png ?? null} accent={s.appearance.accentColor} dark={s.appearance.darkColor}
+                value={s.appearance.letterheadDesign ?? "classic"} onChange={(d) => setS((x) => ({ ...x, appearance: { ...x.appearance, letterheadDesign: d } }))} />
             </>
           ) : step === 2 ? (
             <>
@@ -236,7 +233,7 @@ export function Onboarding() {
             <span className="flex-1 text-right text-[12.5px] text-[#b3261e]">{step < 3 ? stepError : null}</span>
             {step < 3 ? (
               <button type="button" disabled={!!stepError || busy === "logo"} onClick={() => { setStep(step + 1); setError(null); }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1F4E9C] px-4 py-2 font-semibold text-white disabled:opacity-50">{step === 1 && !logo ? "Skip" : "Next"}<ArrowRight className="size-4" /></button>
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1F4E9C] px-4 py-2 font-semibold text-white disabled:opacity-50">Next<ArrowRight className="size-4" /></button>
             ) : (
               <button type="button" disabled={busy === "create"} onClick={finish}
                 className="inline-flex items-center gap-2 rounded-lg bg-[#1F4E9C] px-4 py-2 font-semibold text-white disabled:opacity-60">

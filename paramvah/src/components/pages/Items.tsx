@@ -1,8 +1,9 @@
 "use client";
-import { Archive, ArchiveRestore, Package, Pencil, Plus, Search } from "lucide-react";
+import { Archive, ArchiveRestore, FileSpreadsheet, Package, Pencil, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatINR } from "@/lib/money";
 import type { Item } from "@/lib/records";
+import { ImportDialog } from "../records/ImportDialog";
 import { ItemForm } from "../records/ItemForm";
 import { PageBody, PageHeader } from "../Shell";
 import { useStore } from "../StoreProvider";
@@ -15,6 +16,7 @@ export function ItemsPage() {
   const [q, setQ] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [editing, setEditing] = useState<Item | null | undefined>(undefined);
+  const [importing, setImporting] = useState(false);
 
   const load = useCallback(() => store.listItems(true).then(setList).catch(() => setList([])), [store]);
   useEffect(() => { void load(); }, [load]);
@@ -27,7 +29,10 @@ export function ItemsPage() {
   return (
     <>
       <PageHeader title="Items" sub={list ? `${list.filter((c) => !c.archived).length} in your catalogue` : undefined}
-        actions={<Button variant="primary" onClick={() => setEditing(null)}><Plus className="size-4" />New item</Button>} />
+        actions={<>
+          <Button onClick={() => setImporting(true)}><FileSpreadsheet className="size-4" /><span className="hidden sm:inline">Import</span></Button>
+          <Button variant="primary" onClick={() => setEditing(null)}><Plus className="size-4" />New item</Button>
+        </>} />
       <PageBody>
         <div className="card">
           <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -41,6 +46,7 @@ export function ItemsPage() {
             : !list.length ? (
               <EmptyState icon={<Package />} title="Your catalogue is empty" action={<Button variant="primary" onClick={() => setEditing(null)}><Plus className="size-4" />Add your first item</Button>}>
                 Save work items you quote often — with unit, rate and GST — and pick them in a document with a few keystrokes.
+                <div className="mt-3"><button type="button" className="font-semibold text-accent" onClick={() => setImporting(true)}>Or import them from Excel / CSV</button></div>
               </EmptyState>
             ) : !shown.length ? <p className="py-8 text-center text-muted">No items match “{q}”.</p> : (
               <div className="overflow-hidden rounded-lg border border-line">
@@ -69,6 +75,7 @@ export function ItemsPage() {
           <p className="mt-3 text-xs text-muted">* uses your default GST rate. Archived items are hidden from pickers but kept.</p>
         </div>
       </PageBody>
+      {importing ? <ImportDialog kind="items" existingNames={(list ?? []).map((i) => i.name)} onClose={() => setImporting(false)} onDone={() => void load()} /> : null}
       {editing !== undefined ? <ItemForm key={editing?.id ?? "new"} open initial={editing} onClose={() => setEditing(undefined)} onSaved={() => load()} /> : null}
     </>
   );

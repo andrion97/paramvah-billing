@@ -1,9 +1,10 @@
 "use client";
-import { Archive, ArchiveRestore, Pencil, Plus, Search, Users } from "lucide-react";
+import { Archive, ArchiveRestore, FileSpreadsheet, Pencil, Plus, Search, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { stateName } from "@/lib/gst";
 import type { Customer } from "@/lib/records";
 import { CustomerForm } from "../records/CustomerForm";
+import { ImportDialog } from "../records/ImportDialog";
 import { PageBody, PageHeader } from "../Shell";
 import { useStore } from "../StoreProvider";
 import { Button, EmptyState, Pill, Skeleton, Toggle, useAction } from "../ui/controls";
@@ -15,6 +16,7 @@ export function CustomersPage() {
   const [q, setQ] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [editing, setEditing] = useState<Customer | null | undefined>(undefined); // undefined = closed, null = new
+  const [importing, setImporting] = useState(false);
 
   const load = useCallback(() => store.listCustomers(true).then(setList).catch(() => setList([])), [store]);
   useEffect(() => { void load(); }, [load]);
@@ -28,7 +30,10 @@ export function CustomersPage() {
   return (
     <>
       <PageHeader title="Customers" sub={list ? `${list.filter((c) => !c.archived).length} active` : undefined}
-        actions={<Button variant="primary" onClick={() => setEditing(null)}><Plus className="size-4" />New customer</Button>} />
+        actions={<>
+          <Button onClick={() => setImporting(true)}><FileSpreadsheet className="size-4" /><span className="hidden sm:inline">Import</span></Button>
+          <Button variant="primary" onClick={() => setEditing(null)}><Plus className="size-4" />New customer</Button>
+        </>} />
       <PageBody>
         <div className="card">
           <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -42,6 +47,7 @@ export function CustomersPage() {
             : !list.length ? (
               <EmptyState icon={<Users />} title="No customers yet" action={<Button variant="primary" onClick={() => setEditing(null)}><Plus className="size-4" />Add your first customer</Button>}>
                 Save customers once and pick them when you make a quotation or invoice. Their state decides CGST + SGST or IGST.
+                <div className="mt-3"><button type="button" className="font-semibold text-accent" onClick={() => setImporting(true)}>Or import them from Excel / CSV</button></div>
               </EmptyState>
             ) : !shown.length ? <p className="py-8 text-center text-muted">No customers match “{q}”.</p> : (
               <div className="overflow-hidden rounded-lg border border-line">
@@ -65,6 +71,7 @@ export function CustomersPage() {
           <p className="mt-3 text-xs text-muted">Archived customers are hidden from pickers but kept, so past documents stay intact.</p>
         </div>
       </PageBody>
+      {importing ? <ImportDialog kind="customers" existingNames={(list ?? []).map((c) => c.name)} onClose={() => setImporting(false)} onDone={() => void load()} /> : null}
       {editing !== undefined ? <CustomerForm key={editing?.id ?? "new"} open initial={editing} onClose={() => setEditing(undefined)} onSaved={() => load()} /> : null}
     </>
   );

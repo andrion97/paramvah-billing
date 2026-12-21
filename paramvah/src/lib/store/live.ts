@@ -1,6 +1,6 @@
 "use client";
 import { fyOf, todayIso } from "../dates";
-import { formatDocNo, type DocType } from "../numbering";
+import { formatDocNo, layoutTypeOf, type DocType } from "../numbering";
 import type { DocDraft } from "../document";
 import { defaultLayout, validateLayout, type Layout } from "../layout";
 import { validateCustomer, validateItem, type Customer, type Item } from "../records";
@@ -35,11 +35,11 @@ const toItem = (r: ItemRow): Item => ({
 });
 type DocRow = { id: string; doc_type: DocRecord["docType"]; doc_no: string; fy: string; seq: number; doc_date: string; customer_id: string | null; customer_name: string;
   subtotal: number | string; tax_total: number | string; grand_total: number | string; paid: number | string; status: DocRecord["status"]; pdf_path: string | null; created_at: string; snapshot?: DocRecord["snapshot"];
-  due_date: string | null; cancel_reason: string | null; source_doc_id: string | null; revision_of: string | null };
-const DOC_COLS = "id, doc_type, doc_no, fy, seq, doc_date, due_date, customer_id, customer_name, subtotal, tax_total, grand_total, paid, status, pdf_path, created_at, cancel_reason, source_doc_id, revision_of";
+  due_date: string | null; cancel_reason: string | null; source_doc_id: string | null; revision_of: string | null; credited?: number | string | null };
+const DOC_COLS = "id, doc_type, doc_no, fy, seq, doc_date, due_date, customer_id, customer_name, subtotal, tax_total, grand_total, paid, credited, status, pdf_path, created_at, cancel_reason, source_doc_id, revision_of";
 const toDoc = (r: DocRow): DocRecord => ({
   id: r.id, docType: r.doc_type, docNo: r.doc_no, fy: r.fy, seq: r.seq, date: r.doc_date, customerId: r.customer_id, customerName: r.customer_name,
-  subtotal: Number(r.subtotal), taxTotal: Number(r.tax_total), grandTotal: Number(r.grand_total), paid: Number(r.paid), status: r.status,
+  subtotal: Number(r.subtotal), taxTotal: Number(r.tax_total), grandTotal: Number(r.grand_total), paid: Number(r.paid), credited: Number(r.credited ?? 0), status: r.status,
   pdfPath: r.pdf_path, createdAt: r.created_at, snapshot: r.snapshot,
   dueDate: r.due_date ?? null, cancelReason: r.cancel_reason ?? null, sourceDocId: r.source_doc_id ?? null, revisionOf: r.revision_of ?? null,
 });
@@ -250,6 +250,24 @@ export function createLiveStore(ws: Workspace): Store {
       if (error) throw friendly(error, "Could not save the item.");
       return toItem(data as ItemRow);
     },
+    async importCustomers(rows) {
+      if (!rows.length) return 0;
+      const { error } = await sb().from("customers").insert(rows.map((r) => ({ ...fromCustomer(validateCustomer(r)), org_id: org })));
+      if (error) throw friendly(error, "Could not import customers. Nothing was added.");
+      await audit(org, "customers.import", "customers", "", { count: rows.length });
+      return rows.length;
+    },
+    async importItems(rows) {
+      if (!rows.length) return 0;
+      const settings = await store.getSettings();
+      const { error } = await sb().from("items").insert(rows.map((r) => {
+        const v = validateItem(r, settings.gst.rates);
+        return { name: v.name, description: v.description, hsn_sac: v.hsnSac, unit: v.unit, rate: v.rate, gst_rate: v.gstRate, org_id: org };
+      }));
+      if (error) throw friendly(error, "Could not import items. Nothing was added.");
+      await audit(org, "items.import", "items", "", { count: rows.length });
+      return rows.length;
+    },
     async setItemArchived(iid, archived) {
       const { error } = await sb().from("items").update({ archived }).eq("id", iid);
       if (error) throw friendly(error, "Could not update the item.");
@@ -257,9 +275,10 @@ export function createLiveStore(ws: Workspace): Store {
 
     // ---- layouts & drafts ----
     async getLayout(docType) {
-      const { data, error } = await sb().from("layouts").select("data, version").eq("org_id", org).eq("doc_type", docType).eq("is_active", true).maybeSingle();
+      const lt = layoutTypeOf(docType);
+      const { data, error } = await sb().from("layouts").select("data, version").eq("org_id", org).eq("doc_type", lt).eq("is_active", true).maybeSingle();
       if (error) throw friendly(error, "Could not load the layout.");
-      return data ? ({ ...(data.data as Layout), version: data.version as number }) : defaultLayout(docType);
+      return data ? ({ ...(data.data as Layout), version: data.version as number }) : defaultLayout(lt);
     },
     async saveLayout(docType, layout) {
       const errs = validateLayout(layout);
@@ -324,6 +343,7 @@ export function createLiveStore(ws: Workspace): Store {
     async listDocuments(opts = {}) {
       let q = sb().from("documents").select(DOC_COLS).eq("org_id", org).order("created_at", { ascending: false }).limit(opts.limit ?? 1000);
       if (opts.docType) q = q.eq("doc_type", opts.docType);
+      if (opts.sourceDocId) q = q.eq("source_doc_id", opts.sourceDocId);
       const { data, error } = await q;
       if (error) throw friendly(error, "Could not load documents.");
       return (data as DocRow[]).map(toDoc);

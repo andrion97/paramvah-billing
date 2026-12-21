@@ -94,3 +94,57 @@ test("render model: ship-to, header fields, dates DD-MM-YYYY", () => {
   assert.equal(m.right[0][1], "INV/26-27/0009");
   assert.equal(m.watermark, "PREVIEW");
 });
+
+test("UPI QR: invoice only, amount filled up to ₹1 lakh, payee and note set", async () => {
+  const { buildRenderModel, computeDocument, newDraft } = await import("../src/lib/document");
+  const { defaultLayout } = await import("../src/lib/layout");
+  const { upiLink } = await import("../src/lib/upi");
+  const { testSettings } = await import("./fixtures");
+  const s = testSettings(); s.bank.upiId = "shop@okaxis"; s.bank.showUpiQr = true; s.bank.accountNumber = "123456789";
+  const mk = (docType: "invoice" | "quotation", qty: string) => {
+    const layout = defaultLayout(docType);
+    const d = newDraft(docType, s, layout);
+    const desc = layout.columns.find((c) => c.role === "description")!, q = layout.columns.find((c) => c.role === "qty")!, r = layout.columns.find((c) => c.role === "rate")!;
+    d.rows[0].cells[desc.id] = "Work"; d.rows[0].cells[q.id] = qty; d.rows[0].cells[r.id] = "1000";
+    d.billTo.name = "A"; d.placeOfSupply = "29";
+    return buildRenderModel({ draft: d, layout, settings: s, computed: computeDocument(d, layout, s), docNo: "INV/26-27/0001" });
+  };
+  const small = mk("invoice", "10");
+  assert.ok(small.payQr && small.payQr.rows.length >= 21);
+  assert.match(small.payQr!.caption[1], /11,800/);
+  assert.equal(mk("quotation", "10").payQr, undefined);
+  assert.match(mk("invoice", "500").payQr!.caption[1], /Enter the amount/);
+  s.bank.showUpiQr = false; assert.equal(mk("invoice", "10").payQr, undefined);
+  assert.equal(upiLink({ vpa: "a@b", payee: "A & B", amount: 10, note: "Invoice X/1" }), "upi://pay?pa=a@b&pn=A%20%26%20B&am=10.00&cu=INR&tn=Invoice%20X%2F1");
+});
+
+test("credit note: made from an invoice, titled, linked, needs a reason", async () => {
+  const { draftFromDocument, buildRenderModel, computeDocument, newDraft, validateForIssue } = await import("../src/lib/document");
+  const { defaultLayout } = await import("../src/lib/layout");
+  const { testSettings } = await import("./fixtures");
+  const s = testSettings(); s.bank.upiId = "shop@okaxis"; s.bank.accountNumber = "123456789";
+  const layout = defaultLayout("invoice");
+  const inv = newDraft("invoice", s, layout);
+  const [desc, q, r] = ["description", "qty", "rate"].map((role) => layout.columns.find((c) => c.role === role)!.id);
+  inv.rows[0].cells[desc] = "Tiles"; inv.rows[0].cells[q] = "10"; inv.rows[0].cells[r] = "100"; inv.billTo.name = "A"; inv.placeOfSupply = "29"; inv.date = "2026-12-01";
+  const snap = { schema: 1 as const, draft: inv, layout, settings: s, letterhead: null, computed: computeDocument(inv, layout, s) };
+  const cn = draftFromDocument("credit", snap, "inv-1", "INV/26-27/0009", layout, s);
+  assert.equal(cn.docType, "credit_note");
+  assert.equal(cn.links?.sourceDocId, "inv-1");
+  assert.equal(cn.links?.sourceDocDate, "2026-12-01");
+  assert.equal(cn.dueDate, "");
+  cn.rows[0].cells[q] = "2";
+  const c = computeDocument(cn, layout, s);
+  assert.equal(c.grandTotal, 236);
+  assert.ok(validateForIssue(cn, layout, s, c).some((e) => /reason/i.test(e)));
+  cn.reason = "Goods returned";
+  assert.deepEqual(validateForIssue(cn, layout, s, c), []);
+  const m = buildRenderModel({ draft: cn, layout, settings: s, computed: c, docNo: "CN/26-27/0001" });
+  assert.equal(m.title, "CREDIT NOTE");
+  assert.deepEqual(m.right[0], ["Credit note No.", "CN/26-27/0001"]);
+  assert.ok(m.right.some(([k, v]) => k === "Against invoice" && v === "INV/26-27/0009"));
+  assert.ok(m.right.some(([k, v]) => k === "Reason" && v === "Goods returned"));
+  assert.equal(m.totals.at(-1)![0], "Credit amount");
+  assert.equal(m.payQr, undefined);
+  assert.ok(!m.sections.some((x) => x.kind === "bank"));
+});
