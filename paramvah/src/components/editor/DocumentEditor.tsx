@@ -1,5 +1,6 @@
 "use client";
 import { AlertTriangle, CheckCircle2, Download, ExternalLink, Eye, EyeOff, FilePlus2, Loader2, Pencil, Printer, Save, Send, UserPlus } from "lucide-react";
+import { ShareDialog } from "../docs/ShareDialog";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -67,6 +68,7 @@ function Editor({ docType }: { docType: DocType }) {
   const [savedBody, setSavedBody] = useState("");
   /** Credit notes: the invoice being credited (for how much can still be credited). */
   const [srcInvoice, setSrcInvoice] = useState<DocRecord | null>(null);
+  const [sharing, setSharing] = useState(false);
   const frozen = useRef(false); // stops autosave once issuing starts
 
   const setDraft = useCallback((fn: (d: DocDraft) => DocDraft) => { setDraftState((d) => (d ? fn(d) : d)); setDirty(true); }, []);
@@ -451,7 +453,8 @@ function Editor({ docType }: { docType: DocType }) {
         </div>
       </Confirm>
 
-      {issued ? <IssuedModal issued={issued} docType={docType} retry={retryPdf} retrying={busy === "pdf"} onNew={startNew} onDone={() => router.push(base)} /> : null}
+      {issued && !sharing ? <IssuedModal issued={issued} docType={docType} retry={retryPdf} retrying={busy === "pdf"} onNew={startNew} onDone={() => router.push(base)} onShare={() => setSharing(true)} /> : null}
+      {issued && sharing ? <ShareDialog doc={issued.doc} onClose={() => setSharing(false)} /> : null}
       {full ? <Modal open onClose={() => setFull(null)} title="Preview" wide><PdfPreview key={full.length} bytes={full} fileName="preview.pdf" /></Modal> : null}
     </>
   );
@@ -479,7 +482,7 @@ function Totals({ c, docType }: { c: Computed; docType: DocType }) {
   );
 }
 
-function IssuedModal({ issued, docType, retry, retrying, onNew, onDone }: { issued: { doc: DocRecord; pdf?: Uint8Array; pdfError?: string }; docType: DocType; retry: () => void; retrying: boolean; onNew: () => void; onDone: () => void }) {
+function IssuedModal({ issued, docType, retry, retrying, onNew, onDone, onShare }: { issued: { doc: DocRecord; pdf?: Uint8Array; pdfError?: string }; docType: DocType; retry: () => void; retrying: boolean; onNew: () => void; onDone: () => void; onShare: () => void }) {
   const { doc, pdf, pdfError } = issued;
   const url = useMemo(() => (pdf ? URL.createObjectURL(new Blob([pdf as BlobPart], { type: "application/pdf" })) : null), [pdf]);
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
@@ -494,6 +497,7 @@ function IssuedModal({ issued, docType, retry, retrying, onNew, onDone }: { issu
           {pdf && url ? (
             <div className="flex flex-wrap justify-center gap-2">
               <a href={url} download={fileName} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 font-semibold text-white"><Download className="size-4" />Download PDF</a>
+              <button type="button" onClick={onShare} className="inline-flex items-center gap-2 rounded-lg border border-line px-3.5 py-2 font-semibold"><Send className="size-4" />Send</button>
               <button type="button" onClick={() => printBytes(pdf, openPrintTab())} className="inline-flex items-center gap-2 rounded-lg border border-line px-3.5 py-2 font-semibold"><Printer className="size-4" />Print</button>
               <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-line px-3.5 py-2 font-semibold"><ExternalLink className="size-4" />Open PDF</a>
             </div>

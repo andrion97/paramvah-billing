@@ -9,11 +9,11 @@ GST quotations and invoices on your own letterhead, for any small business in In
 
 > The product name "Billing Studio" is a placeholder. Set `NEXT_PUBLIC_APP_NAME` in Vercel to change it.
 
-> **Status: Foundation part 2** (on top of Phases 1–4).
+> **Status: Foundation complete** (Phases 1–4 + Foundation parts 1–3). **The full setup, deployment and backup guide is in [GUIDE.md](GUIDE.md).**
 > - **Phases 1–4:** settings, letterhead, customers, items, quotations and invoices with live preview, numbering, PDFs, custom layouts, History, convert/revise/cancel, payments, dashboard, With/Without GST.
 > - **Foundation part 1:** sign-up and setup wizard, letterhead made from your logo, workspaces, team roles and invite links, a **Print** button everywhere you see a PDF.
 > - **Foundation part 2:** five letterhead designs with colours from your logo, a UPI “scan to pay” QR on invoices, credit notes, and importing customers and items from Excel or CSV.
-> - **Next:** part 3 (server PDFs, email/WhatsApp sharing, data export, admin console).
+> - **Foundation part 3:** send documents by WhatsApp, email or the phone's share menu with secure links (with "opened" tracking and one-tap UPI payment for customers), PDFs made on the server when missing, full export (sales register, GST by rate, PDFs), workspace and account deletion, privacy notice and terms, an admin console, and a daily keep-alive.
 
 ---
 
@@ -35,7 +35,7 @@ You need free accounts on **GitHub**, **Vercel** and **Supabase**. You can sign 
    - creates a private `files` storage bucket.
 
    It's safe to run again.
-4. Run [`supabase/migrations/0002_documents.sql`](supabase/migrations/0002_documents.sql), [`0003_layouts.sql`](supabase/migrations/0003_layouts.sql), [`0004_history_payments.sql`](supabase/migrations/0004_history_payments.sql), [`0005_workspaces.sql`](supabase/migrations/0005_workspaces.sql) and [`0006_credit_notes.sql`](supabase/migrations/0006_credit_notes.sql), the same way and in that order.
+4. Run [`supabase/migrations/0002_documents.sql`](supabase/migrations/0002_documents.sql), [`0003_layouts.sql`](supabase/migrations/0003_layouts.sql), [`0004_history_payments.sql`](supabase/migrations/0004_history_payments.sql), [`0005_workspaces.sql`](supabase/migrations/0005_workspaces.sql), [`0006_credit_notes.sql`](supabase/migrations/0006_credit_notes.sql) and [`0007_sharing_privacy_admin.sql`](supabase/migrations/0007_sharing_privacy_admin.sql), the same way and in that order.
 5. **Let people sign up.** Go to **Authentication → Sign In / Providers**. Keep **Email** on, turn **Allow new users to sign up** on, and keep **Confirm email** on. Save.
 6. **Tell Supabase your web address** (after step 3, once you know it). Go to **Authentication → URL Configuration**:
    - **Site URL:** `https://<your-app>.vercel.app`
@@ -96,6 +96,28 @@ npm test                     # unit tests (GST, numbering, rupees, dates)
 3. Select everything *inside* the folder (Ctrl+A or Cmd+A) and drag it onto the page. Use Chrome or Edge, which can drag folders.
 4. Type a commit message such as `Phase 3`, choose **Commit directly to the main branch**, then click **Commit changes**. Vercel redeploys by itself.
 5. If the phase has a new file in `supabase/migrations/`, open it in Notepad or TextEdit, copy all of it, then paste it into **Supabase → SQL Editor → New query** and click **Run**.
+
+## Foundation part 3: updating and what to test
+
+### Update (no terminal)
+
+1. **First** run [`supabase/migrations/0007_sharing_privacy_admin.sql`](supabase/migrations/0007_sharing_privacy_admin.sql) in **Supabase → SQL Editor** (safe to run again). Your data and logins are not changed. It also makes sure that removing a team member's account can never remove documents they made.
+2. In **Supabase → Project Settings → API Keys**, create a **Secret key** (`sb_secret_…`). In **Vercel → Settings → Environment Variables** add:
+   - `SUPABASE_SECRET_KEY` = that key (**never** with `NEXT_PUBLIC_` in front);
+   - `NEXT_PUBLIC_SUPPORT_EMAIL`, `NEXT_PUBLIC_LEGAL_NAME`, `NEXT_PUBLIC_LEGAL_ADDRESS`, `NEXT_PUBLIC_GRIEVANCE_OFFICER` (fill in the privacy notice and terms).
+3. Upload the changes-only zip to GitHub as usual. Vercel redeploys (and picks up the new variables).
+4. Make yourself the site admin — [GUIDE.md → 1.4](GUIDE.md#14-your-own-account-and-admin-access).
+
+### Test checklist
+
+- [ ] **Send:** open an invoice in History → **Send** → **Create link**. The message includes the link and your UPI ID. **WhatsApp** opens a chat with the customer's number (if saved). Open the link on your phone: the customer page shows the amount due, **View / Download**, and **Pay with a UPI app** (don't complete the payment).
+- [ ] Back in the app the invoice shows **Opened 1×**. **Turn off** the link and check it stops working.
+- [ ] On a phone, **Send → Share PDF…** opens the share menu with the PDF attached.
+- [ ] **Export:** **Settings → Data & privacy → Download export**. Open `documents.csv` and `gst-by-rate.csv` in Excel and check a few invoices.
+- [ ] **Admin console** appears in the menu (after step 4). Totals look right. (Don't suspend your own workspace — or if you try it, use Restore straight after.)
+- [ ] `/privacy` and `/terms` show your business details.
+- [ ] Open `https://<your-app>.vercel.app/api/health` → `"ok":true`, and **Vercel → Settings → Cron Jobs** lists `/api/health`.
+- [ ] Optional: create a throwaway workspace (workspace switcher → Create another workspace) and delete it from **Settings → Data & privacy**.
 
 ## Foundation part 2: updating and what to test
 

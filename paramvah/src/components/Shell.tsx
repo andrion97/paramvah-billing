@@ -1,8 +1,9 @@
 "use client";
-import { FileText, History, Home, LogOut, Menu, Package, ReceiptText, Settings as Gear, Users, X, FlaskConical } from "lucide-react";
+import { FileText, History, Home, LogOut, Menu, Package, ReceiptText, Settings as Gear, Users, X, FlaskConical, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { isPlatformAdmin } from "@/lib/account";
 import { APP_NAME } from "@/lib/brand";
 import type { Action } from "@/lib/roles";
 import { useStore } from "./StoreProvider";
@@ -21,7 +22,7 @@ const NAV: ({ section: string } | { href: string; label: string; icon: ReactNode
   { section: "Setup" },
   { href: "/settings", label: "Settings", icon: <Gear /> },
 ];
-export const PHASE_NOW = 4;
+export const PHASE_NOW = 9;
 
 export function Shell({ children }: { children: ReactNode }) {
   const { store, loadError, reloadSettings, allowed } = useStore();
@@ -31,7 +32,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const [who, setWho] = useState("");
   const base = store.basePath;
 
+  const [isAdmin, setIsAdmin] = useState(false);
   useEffect(() => { store.userLabel().then(setWho).catch(() => {}); }, [store]);
+  useEffect(() => { if (store.mode === "live") isPlatformAdmin().then(setIsAdmin).catch(() => {}); }, [store]);
 
   const active = (href: string) => (href === "" ? pathname === base : pathname.startsWith(base + href));
 
@@ -52,6 +55,7 @@ export function Shell({ children }: { children: ReactNode }) {
               {n.phase && n.phase > PHASE_NOW ? <span className="ml-auto rounded-full bg-white/10 px-1.5 text-[10px] text-[#a9a9b3]">Soon</span> : null}
             </Link>
           ))}
+          {isAdmin ? <Link href="/admin" className="my-px flex items-center gap-2.5 rounded-[9px] px-2.5 py-2 font-medium text-[#d6d6dd] hover:bg-white/5 hover:text-white [&>svg]:size-4.5"><ShieldCheck />Admin console</Link> : null}
         </nav>
         <div className="border-t border-white/10 px-4.5 py-3.5 text-xs break-words text-[#a9a9b3]">
           {store.mode === "demo" ? (

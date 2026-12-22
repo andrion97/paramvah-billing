@@ -9,13 +9,14 @@ import { useStore } from "../StoreProvider";
 import { Button, Field, Skeleton, Toggle, useAction } from "../ui/controls";
 import { LetterheadTab } from "./LetterheadTab";
 import { LayoutEditor } from "../layout/LayoutEditor";
+import { DataTab } from "./DataTab";
 import { TeamTab } from "./TeamTab";
 import { WorkspaceTab } from "./WorkspaceTab";
 
 const TABS: [string, string, number?][] = [
   ["business", "Business"], ["bank", "Bank"], ["gst", "GST"], ["numbering", "Numbering"], ["terms", "Terms"],
   ["appearance", "Appearance"], ["letterhead", "Letterhead"], ["layout-quotation", "Quotation layout"], ["layout-invoice", "Invoice layout"],
-  ["workspace", "Workspace & logo"], ["team", "Team"],
+  ["workspace", "Workspace & logo"], ["team", "Team"], ["data", "Data & privacy"],
 ];
 
 export function SettingsPage() {
@@ -55,6 +56,9 @@ export function SettingsPage() {
         {!allowed("settings") ? (
           <div className="card text-[14px]"><h2 className="mb-1 text-[15px] font-semibold">Settings are managed by your owner or admin</h2>
             <p className="text-muted">Your role in this workspace lets you use documents but not change business details, layouts, numbering or the team. Ask the workspace owner if something needs changing.</p></div>
+        ) : null}
+        {!allowed("settings") ? (
+          <div className="mt-4"><DataTab /></div>
         ) : !settings ? (
           <div className="card space-y-3"><Skeleton className="w-48" /><Skeleton /><Skeleton /><Skeleton className="w-1/2" /></div>
         ) : tab === "business" ? <BusinessForm s={settings} />
@@ -66,6 +70,7 @@ export function SettingsPage() {
           : tab === "letterhead" ? <LetterheadTab />
           : tab === "workspace" ? <WorkspaceTab />
           : tab === "team" ? <TeamTab />
+          : tab === "data" ? <DataTab />
           : <LayoutEditor key={tab} docType={tab === "layout-quotation" ? "quotation" : "invoice"} onDirtyChange={onDirtyChange} />}
       </PageBody>
     </>

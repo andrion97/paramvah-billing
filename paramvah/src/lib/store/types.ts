@@ -7,7 +7,7 @@ import type { SectionKey, Settings } from "../settings";
 
 export type Mode = "live" | "demo";
 export type Role = "owner" | "admin" | "accountant" | "sales";
-export type Workspace = { id: string; name: string; role: Role };
+export type Workspace = { id: string; name: string; role: Role; /** Set when the platform admin has suspended it: the reason. */ suspended?: string | null };
 export type Member = { userId: string; email: string; role: Role; joinedAt: string; isMe: boolean };
 export type Invite = { id: string; email: string; role: Role; createdAt: string; expiresAt: string; status: "pending" | "accepted" | "revoked" | "expired" };
 
@@ -35,6 +35,14 @@ export type DocRecord = {
   status: DocStatus; pdfPath: string | null; createdAt: string; snapshot?: DocSnapshot;
   dueDate: string | null; cancelReason: string | null; sourceDocId: string | null; revisionOf: string | null;
 };
+export type ShareLink = { id: string; createdAt: string; expiresAt: string; revokedAt: string | null; views: number; lastViewedAt: string | null };
+/** Everything in a workspace, for the export ZIP. */
+export type ExportBundle = {
+  exportedAt: string; workspace: { id: string; name: string };
+  settings: Settings; customers: Customer[]; items: Item[]; documents: DocRecord[]; payments: Payment[];
+  letterheads: Letterhead[]; layouts: { docType: LayoutType; version: number; isActive: boolean; data: Layout }[];
+};
+
 export type Payment = { id: string; docId: string; date: string; amount: number; mode: string; reference: string; note: string; createdAt: string };
 export type PaymentInput = { date: string; amount: number; mode: string; reference: string; note: string };
 export const PAYMENT_MODES = ["UPI", "Bank transfer", "Cash", "Cheque", "Card", "Other"];
@@ -103,6 +111,16 @@ export interface Store {
   uploadLogo(png: Uint8Array): Promise<string>;
   fileBytes(path: string): Promise<Uint8Array>;
   signOut(): Promise<void>;
+
+  // Foundation part 3: sharing, export, deletion
+  listShareLinks(docId: string): Promise<ShareLink[]>;
+  /** Returns the full link to send (shown once). */
+  createShareLink(docId: string, days: number): Promise<string>;
+  revokeShareLink(id: string): Promise<void>;
+  exportRecords(): Promise<ExportBundle>;
+  /** Owner only. `confirm` must be the workspace name. */
+  deleteWorkspace(confirm: string): Promise<{ filesLeft: boolean }>;
+  deleteAccount(): Promise<void>;
   /** Demo only: wipe local data. */
   reset?(): Promise<void>;
 }

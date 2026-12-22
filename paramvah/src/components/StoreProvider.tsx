@@ -6,6 +6,7 @@ import { myWorkspaces, rememberedWorkspace, rememberWorkspace } from "@/lib/acco
 import { can, type Action } from "@/lib/roles";
 import { createDemoStore } from "@/lib/store/demo";
 import { createLiveStore } from "@/lib/store/live";
+import { getSupabase } from "@/lib/supabase/client";
 import type { Mode, Store, Workspace } from "@/lib/store/types";
 import type { Settings } from "@/lib/settings";
 
@@ -88,6 +89,23 @@ export function StoreProvider({ mode, children }: { mode: Mode; children: ReactN
   }, [settings]);
 
   const switchWorkspace = useCallback((id: string) => { rememberWorkspace(id); setCurrentId(id); router.push("/app"); }, [router]);
+
+  if (mode === "live" && ws?.suspended) {
+    const others = (workspaces ?? []).filter((w) => w.id !== ws.id && !w.suspended);
+    return (
+      <div className="grid min-h-screen place-items-center bg-canvas p-6">
+        <div className="card max-w-md text-[14px]">
+          <h1 className="text-lg font-bold">“{ws.name}” is suspended</h1>
+          <p className="mt-1 text-muted">Reason: {ws.suspended}</p>
+          <p className="mt-2 text-muted">Your data is kept safely and nothing has been deleted. Please contact support{process.env.NEXT_PUBLIC_SUPPORT_EMAIL ? <> at <a className="font-semibold text-accent" href={`mailto:${process.env.NEXT_PUBLIC_SUPPORT_EMAIL}`}>{process.env.NEXT_PUBLIC_SUPPORT_EMAIL}</a></> : null} to restore access.</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {others.map((w) => <button key={w.id} className="rounded-lg border border-line px-3 py-2 font-semibold" onClick={() => { rememberWorkspace(w.id); setCurrentId(w.id); }}>Open {w.name}</button>)}
+            <button className="rounded-lg px-3 py-2 font-semibold text-muted" onClick={async () => { await getSupabase().auth.signOut(); router.replace("/login"); }}>Sign out</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!store) {
     return (

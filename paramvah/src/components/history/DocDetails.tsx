@@ -1,5 +1,5 @@
 "use client";
-import { Ban, Copy, Download, FileMinus, FileText, IndianRupee, PenLine, Printer, ReceiptText, Trash2 } from "lucide-react";
+import { Ban, Copy, Download, Eye, FileMinus, FileText, IndianRupee, PenLine, Printer, ReceiptText, Send, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { dmy } from "@/lib/dates";
@@ -8,6 +8,7 @@ import { stateName } from "@/lib/gst";
 import { formatINR } from "@/lib/money";
 import type { DocRecord, Payment } from "@/lib/store/types";
 import { downloadBytes, getOrMakePdf, pdfName, openPrintTab, printBytes } from "../docs/pdfActions";
+import { ShareDialog } from "../docs/ShareDialog";
 import { PdfPreview } from "../pdf/PdfPreview";
 import { useStore } from "../StoreProvider";
 import { Button, Field, Skeleton, useAction } from "../ui/controls";
@@ -30,6 +31,17 @@ export function DocDetails({ doc: initial, all, onClose, onChanged }: {
   const [paying, setPaying] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState("");
+  const [sharing, setSharing] = useState(false);
+  const [views, setViews] = useState<{ n: number; last: string | null }>({ n: 0, last: null });
+  useEffect(() => {
+    let cancelled = false;
+    store.listShareLinks(initial.id).then((ls) => {
+      if (cancelled) return;
+      const last = ls.map((l) => l.lastViewedAt).filter(Boolean).sort().pop() ?? null;
+      setViews({ n: ls.reduce((a, l) => a + l.views, 0), last });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [store, initial.id, sharing]);
 
   const refresh = useCallback(async () => {
     const full = await store.getDocument(initial.id);
@@ -79,12 +91,14 @@ export function DocDetails({ doc: initial, all, onClose, onChanged }: {
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <StatusPill d={doc} />
           <span className="text-[13px] text-muted">{doc.customerName} · {dmy(doc.date)}</span>
+          {views.n ? <span className="inline-flex items-center gap-1 rounded-full bg-[#eef3fb] px-2 py-0.5 text-[11.5px] font-semibold text-[#24406b]" title={views.last ? `Last opened ${new Date(views.last).toLocaleString("en-IN")}` : undefined}><Eye className="size-3.5" />Opened {views.n}×</span> : null}
           <span className="flex-1" />
           <b className="text-lg tabular-nums">{formatINR(doc.grandTotal)}</b>
         </div>
 
         {/* actions */}
         <div className="mb-4 flex flex-wrap gap-2">
+          {live ? <Button size="sm" variant="primary" onClick={() => setSharing(true)}><Send className="size-4" />Send</Button> : null}
           <Button size="sm" onClick={download} loading={busy === "dl"}><Download className="size-4" />Download PDF</Button>
           <Button size="sm" onClick={print} loading={busy === "print"}><Printer className="size-4" />Print</Button>
           {doc.docType === "quotation" || (doc.docType === "invoice" && allowed("issueInvoice")) ? <Button size="sm" onClick={() => makeDraft("duplicate")} loading={busy === "duplicate"}><Copy className="size-4" />Duplicate</Button> : null}
@@ -168,6 +182,7 @@ export function DocDetails({ doc: initial, all, onClose, onChanged }: {
         <p className="mt-4 flex items-center gap-1.5 text-xs text-muted"><FileText className="size-3.5" />Issued documents can&apos;t be edited or deleted. Use Duplicate, Revise, Credit note or Cancel.</p>
       </Modal>
 
+      {sharing ? <ShareDialog doc={doc} onClose={() => setSharing(false)} /> : null}
       {paying ? <PaymentForm doc={doc} onClose={() => setPaying(false)} onSaved={async () => { await changed(); setTab("payments"); }} /> : null}
       {cancelling ? (
         <Modal open onClose={() => setCancelling(false)} title={`Cancel ${doc.docNo}?`} footer={<>

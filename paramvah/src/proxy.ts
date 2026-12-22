@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 /**
- * Pages that need a signed-in user: /app/* and /onboarding.
+ * Pages that need a signed-in user: /app/*, /onboarding and /admin.
  * Workspace membership and roles are checked by the database (Row Level Security), not here.
  * /demo, /login, /signup, /invite/* and the landing page stay public.
  */
@@ -41,5 +41,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/app/:path*", "/onboarding"],
+  matcher: ["/app/:path*", "/onboarding", "/admin"],
 };

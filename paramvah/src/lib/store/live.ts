@@ -1,6 +1,6 @@
 "use client";
 import { fyOf, todayIso } from "../dates";
-import { formatDocNo, layoutTypeOf, type DocType } from "../numbering";
+import { formatDocNo, layoutTypeOf, type DocType, type LayoutType } from "../numbering";
 import type { DocDraft } from "../document";
 import { defaultLayout, validateLayout, type Layout } from "../layout";
 import { validateCustomer, validateItem, type Customer, type Item } from "../records";
@@ -380,6 +380,55 @@ export function createLiveStore(ws: Workspace): Store {
       const { error } = await sb().rpc("set_quotation_status", { p_doc: docId, p_status: status });
       if (error) throw friendly(error, "Could not update the quotation.");
       return store.getDocument(docId);
+    },
+    // ---- sharing, export, deletion ----
+    async listShareLinks(docId) {
+      const { data, error } = await sb().from("share_links").select("id, created_at, expires_at, revoked_at, views, last_viewed_at").eq("document_id", docId).order("created_at", { ascending: false });
+      if (error) throw friendly(error, "Could not load share links.");
+      return (data as { id: string; created_at: string; expires_at: string; revoked_at: string | null; views: number; last_viewed_at: string | null }[])
+        .map((r) => ({ id: r.id, createdAt: r.created_at, expiresAt: r.expires_at, revokedAt: r.revoked_at, views: r.views, lastViewedAt: r.last_viewed_at }));
+    },
+    async createShareLink(docId, days) {
+      const { data, error } = await sb().rpc("create_share_link", { p_doc: docId, p_days: days });
+      if (error) throw friendly(error, "Could not create the link.");
+      return `${window.location.origin}/d/${data as string}`;
+    },
+    async revokeShareLink(lid) {
+      const { error } = await sb().rpc("revoke_share_link", { p_id: lid });
+      if (error) throw friendly(error, "Could not turn the link off.");
+    },
+    async exportRecords() {
+      const all = async <T,>(table: string, cols = "*"): Promise<T[]> => {
+        const out: T[] = [];
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await sb().from(table).select(cols).eq("org_id", org).order("created_at").range(from, from + 999);
+          if (error) throw friendly(error, `Could not read ${table}.`);
+          out.push(...((data ?? []) as T[]));
+          if (!data || data.length < 1000) break;
+        }
+        return out;
+      };
+      const [settings, customers, items, docs, pays, lhs, layouts] = await Promise.all([
+        store.getSettings(), all<CustRow>("customers"), all<ItemRow>("items"), all<DocRow>("documents"), all<PayRow>("payments"),
+        store.listLetterheads(), all<{ doc_type: LayoutType; version: number; is_active: boolean; data: Layout }>("layouts"),
+      ]);
+      return {
+        exportedAt: new Date().toISOString(), workspace: { id: org, name: ws.name }, settings,
+        customers: customers.map(toCustomer), items: items.map(toItem), documents: docs.map(toDoc), payments: pays.map(toPayment), letterheads: lhs,
+        layouts: layouts.map((l) => ({ docType: l.doc_type, version: l.version, isActive: l.is_active, data: l.data })),
+      };
+    },
+    async deleteWorkspace(confirm) {
+      const res = await fetch("/api/workspace/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orgId: org, confirm }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error ?? "Could not delete the workspace.");
+      return { filesLeft: !!j.filesLeft };
+    },
+    async deleteAccount() {
+      const res = await fetch("/api/account/delete", { method: "POST" });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error ?? "Could not delete your account.");
+      await sb().auth.signOut().catch(() => {});
     },
     async documentPdf(doc) {
       if (!doc.pdfPath) throw new Error("This document has no PDF yet.");

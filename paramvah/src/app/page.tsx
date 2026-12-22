@@ -51,6 +51,7 @@ export default function Landing() {
           <span className="flex-1">© {APP_NAME}</span>
           <Link href="/terms" className="hover:text-white">Terms</Link>
           <Link href="/privacy" className="hover:text-white">Privacy</Link>
+          <Link href="/demo" className="hover:text-white">Demo</Link>
         </footer>
       </div>
     </main>

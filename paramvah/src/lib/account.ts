@@ -10,11 +10,11 @@ export async function myWorkspaces(): Promise<Workspace[]> {
   const sb = getSupabase();
   const { data: u } = await sb.auth.getUser();
   if (!u.user) throw new Error("Your session has expired. Please sign in again.");
-  const { data, error } = await sb.from("memberships").select("role, organizations(id, name)").eq("user_id", u.user.id);
+  const { data, error } = await sb.from("memberships").select("role, organizations(id, name, suspended_at, suspended_reason)").eq("user_id", u.user.id);
   if (error) throw new Error(/fetch/i.test(error.message) ? "Can't reach the server. Check your connection." : error.message);
-  return ((data ?? []) as unknown as { role: Role; organizations: { id: string; name: string } | null }[])
+  return ((data ?? []) as unknown as { role: Role; organizations: { id: string; name: string; suspended_at: string | null; suspended_reason: string | null } | null }[])
     .filter((r) => r.organizations)
-    .map((r) => ({ id: r.organizations!.id, name: r.organizations!.name, role: r.role }))
+    .map((r) => ({ id: r.organizations!.id, name: r.organizations!.name, role: r.role, suspended: r.organizations!.suspended_at ? (r.organizations!.suspended_reason || "Suspended") : null }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -40,4 +40,10 @@ export async function acceptInvite(token: string): Promise<string> {
   if (error) throw new Error(error.message);
   rememberWorkspace(data as string);
   return data as string;
+}
+
+/** Whether the signed-in user runs this site (Admin console). */
+export async function isPlatformAdmin(): Promise<boolean> {
+  const { data, error } = await getSupabase().rpc("is_platform_admin");
+  return !error && data === true;
 }

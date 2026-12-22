@@ -8,7 +8,7 @@ import { validateCustomer, validateItem, type Customer, type Item } from "../rec
 import { demoSettings, SECTIONS, validateSection, type SectionKey, type Settings } from "../settings";
 import { idbClear, idbGet, idbSet } from "./idb";
 import { round2 } from "../money";
-import { validateMargins, type Checklist, type DocRecord, type DraftRecord, type Invite, type Letterhead, type Member, type Payment, type Store } from "./types";
+import { validateMargins, type Checklist, type DocRecord, type DraftRecord, type Invite, type Letterhead, type Member, type Payment, type Store, type ShareLink } from "./types";
 
 /**
  * Demo store: everything lives in this browser (localStorage + IndexedDB).
@@ -29,6 +29,7 @@ type DemoState = {
   workspaceName?: string;
   members: Member[];
   invites: Invite[];
+  shareLinks?: (ShareLink & { docId: string })[];
 };
 
 const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms)); // makes loading states visible, like the real app
@@ -441,6 +442,34 @@ export function createDemoStore(): Store {
     async uploadLogo(png) { const key = `demo-logo-${Date.now()}`; await idbSet(key, png); return key; },
     async fileBytes(path) { const b = await idbGet(path); if (!b) throw new Error("File not found in this browser."); return b; },
 
+    // ---- sharing, export, deletion (simulated) ----
+    async listShareLinks(docId) { return (load().shareLinks ?? []).filter((l) => l.docId === docId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)); },
+    async createShareLink(docId, days) {
+      await delay();
+      if (!(days >= 1 && days <= 180)) throw new Error("Choose how long the link should work (1 to 180 days).");
+      const s = load();
+      const lid = id();
+      (s.shareLinks ??= []).push({ id: lid, docId, createdAt: now(), expiresAt: new Date(Date.now() + days * 864e5).toISOString(), revokedAt: null, views: 0, lastViewedAt: null });
+      save(s);
+      return `${window.location.origin}/d/demo-${lid.slice(0, 8)}`;
+    },
+    async revokeShareLink(lid) { const s = load(); const l = (s.shareLinks ?? []).find((x) => x.id === lid); if (l) l.revokedAt ??= now(); save(s); },
+    async exportRecords() {
+      await delay();
+      const s = load();
+      return {
+        exportedAt: now(), workspace: { id: "demo", name: s.workspaceName ?? "Northwind Builders" }, settings: s.settings,
+        customers: s.customers, items: s.items, documents: s.documents, payments: s.payments, letterheads: s.letterheads,
+        layouts: (Object.entries(s.layouts) as [LayoutType, Layout][]).map(([docType, data]) => ({ docType, version: data.version ?? 1, isActive: true, data })),
+      };
+    },
+    async deleteWorkspace(confirm) {
+      const name = load().workspaceName ?? "Northwind Builders";
+      if (confirm.trim() !== name) throw new Error("Type the workspace name exactly to confirm.");
+      localStorage.removeItem(KEY); await idbClear();
+      return { filesLeft: false };
+    },
+    async deleteAccount() { throw new Error("There's no account in the demo. Use “Reset demo” to clear it."); },
     async documentPdf(doc) {
       if (!doc.pdfPath) throw new Error("This document has no PDF yet.");
       const b = await idbGet(doc.pdfPath);

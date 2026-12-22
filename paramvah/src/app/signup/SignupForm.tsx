@@ -62,7 +62,7 @@ export function SignupForm() {
           <span className={`mt-1 block text-xs ${weak ? "text-[#b3261e]" : "text-muted"}`}>At least 8 characters.</span></label>
         <label className="flex items-start gap-2 text-[13px]">
           <input type="checkbox" className="mt-0.5 size-4" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
-          <span>I agree to the <Link href="/terms" target="_blank" className="font-semibold text-[#1F4E9C]">Terms</Link> and <Link href="/privacy" target="_blank" className="font-semibold text-[#1F4E9C]">Privacy Policy</Link>, and to my details being stored to run my account.</span>
+          <span>I agree to the <Link href="/terms" target="_blank" className="font-semibold text-[#1F4E9C]">Terms</Link> and <Link href="/privacy" target="_blank" className="font-semibold text-[#1F4E9C]">Privacy notice</Link>, and to my details being stored to run my account. I am 18 or older.</span>
         </label>
         <SubmitButton busy={busy} disabled={!supabaseConfigured}>Create account</SubmitButton>
       </form>
